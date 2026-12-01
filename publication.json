@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:00:59.486812+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:38:34.56666+00:00",
+    "coverArtUpdatedAt": "2026-12-01T19:09:04.731402+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:38:34.555469+00:00",
+      "deployedAt": "2026-12-01T19:09:04.719384+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Solve clue-based crossword puzzles as you travel through a journal of scenic destinations.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:38:34.888Z",
-  "sourceCommit": "edcf8ae078e108a0db3f49e53d25726170c18514",
-  "bytesReceived": 3737348,
-  "archiveSha256": "c51e2e0e6ad3e95d2d82ddc7f0dbfaae7c20af7db78143f47963c7a3283ffe3e",
+  "publishedAt": "2026-12-01T19:09:04.982Z",
+  "sourceCommit": "d11327ecad0b8a5928ea04bdd61d279ed081f027",
+  "bytesReceived": 3737735,
+  "archiveSha256": "007368c7ec9b3e6b6e09aaebc213dc31269bf600b882dd086032977dc78804c4",
   "indexSha256": "7fee78b6079cece0cc9994bebdf1d26feb29c1403f53d4a946228c79c7eb3236",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 3737348,
+    "bytesReceived": 3737735,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
