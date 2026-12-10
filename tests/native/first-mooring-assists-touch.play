@@ -1,0 +1,93 @@
+# viewport 390x844
+until 300 =Journey
+frames 20
+touch =Journey
+until 120 1. First Mooring
+frames 12
+touch 1. First Mooring
+until 150 1 Across —
+frames 18
+touch =C
+touch =Z
+frames 8
+save candidate-typed-wrong
+touch 75 245
+until 90 4 Across —
+frames 8
+save candidate-cursor-elsewhere
+touch =Undo
+until 120 1 Across —
+frames 8
+save candidate-undo-returned
+touch =A
+touch =Check
+frames 10
+save candidate-confirmed
+touch =Undo
+frames 12
+save candidate-confirmed-undo
+expect Word −90
+save candidate-word-price
+touch =Reveal word · 90 points
+until 120 Word complete: 1 Across
+frames 160
+save candidate-word-revealed
+touch =Undo
+frames 16
+expect 1 Across —
+
+save candidate-word-reverted
+touch 253 139
+touch =A
+frames 4
+touch 311 139
+touch =T
+frames 4
+touch 79 197
+touch =L
+frames 4
+touch 195 197
+touch =R
+frames 4
+touch 311 197
+touch =E
+frames 4
+touch 79 255
+touch =A
+frames 4
+touch 137 255
+touch =C
+frames 4
+touch 195 255
+touch =O
+frames 4
+touch 253 255
+touch =R
+frames 4
+touch 311 255
+touch =N
+frames 4
+touch 79 313
+touch =M
+frames 4
+touch 195 313
+touch =W
+frames 4
+touch 311 313
+touch =T
+frames 4
+touch 79 371
+touch =P
+frames 4
+touch 137 371
+touch =E
+frames 4
+touch 195 371
+touch =N
+frames 4
+until 120 Page complete!
+frames 15
+expect Check 1 · Reveal 1
+expect =-105
+expect Unranked round
+save candidate-results-cost-retained

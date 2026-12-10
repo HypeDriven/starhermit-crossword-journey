@@ -86,15 +86,12 @@ Check, Reveal, the finished page), then the results offer the Daily.`)}
 until 300 =▶ Play
 frames 20
 click =▶ Play
-until 60 Learn — First Page
-frames 10
-click Learn — First Page
 until 60 Lesson 1 of 6
 frames 20
 ${learnLines.join('\n')}
 until 120 Page complete!
 frames 10
-expect Try the Daily Challenge
+expect Next page: 1
 expect Unranked round
 `);
 
@@ -106,7 +103,7 @@ solved without assists to its results (total ${inkTotal}), ranked: saved on the 
 (a guest posts nothing to the leaderboard).`)}
 until 300 =▶ Play
 frames 20
-click =▶ Play
+click =Choose a mode
 until 60 Learn — First Page
 frames 10
 ${'key ArrowDown 1\nframes 4\n'.repeat(4)}key Enter 1

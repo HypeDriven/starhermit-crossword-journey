@@ -3,7 +3,7 @@
 # (a guest posts nothing to the leaderboard).
 until 300 =▶ Play
 frames 20
-click =▶ Play
+click =Choose a mode
 until 60 Learn — First Page
 frames 10
 key ArrowDown 1
@@ -22,53 +22,29 @@ until 60 1 Across —
 frames 20
 type CAR
 frames 3
-key Enter 1
-frames 3
 type ZOO
-frames 3
-key Enter 1
 frames 3
 type CHAIR
 frames 3
-key Enter 1
-frames 3
 type PIANO
-frames 3
-key Enter 1
 frames 3
 type LOG
 frames 3
-key Enter 1
-frames 3
 type ELM
 frames 3
-key Enter 1
-frames 3
-type TEME
-frames 3
-key Enter 1
-frames 3
-type LN
-frames 3
-key Enter 1
-frames 3
-type AR
-frames 3
-key Enter 1
-frames 3
-type HE
-frames 3
-key Enter 1
-frames 3
-type OW
-frames 3
-key Enter 1
+type R
 frames 3
 type SL
 frames 3
-key Enter 1
-frames 3
 type FEST
+frames 3
+type TEME
+frames 3
+type E
+frames 3
+type LN
+frames 3
+type W
 frames 3
 until 120 Page complete!
 frames 10

@@ -1,0 +1,14 @@
+# Run with --smoke so the window initializes the device graphics profile.
+until 300 =▶ Play
+frames 20
+key F1 2
+until 120 =Online
+click =Online
+until 120 =Share performance data
+click =Graphics
+until 120 =Auto
+click =Auto
+until 120 =Custom
+click =Custom
+until 120 =Shadows
+expect =Anti-aliasing

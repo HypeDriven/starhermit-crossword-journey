@@ -86,7 +86,7 @@ try {
   }
   if (!up) throw new Error('server did not start:\n' + serverLog);
 
-  for (const path of ['/', '/css/style.css', '/js/main.js', '/js/rules.js', '/js/content.js', '/vendor/three.module.js']) {
+  for (const path of ['/', '/starhermit.txt', '/starhermit-files.json', '/native/main.ts', '/js/rules.js', '/js/content.js']) {
     const r = await get(path);
     check(`GET ${path}`, r.status === 200 && r.text.length > 100, `status ${r.status}`);
   }

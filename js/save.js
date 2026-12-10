@@ -10,6 +10,7 @@
 // dropped when a document is read. The browser build's cloud save (the JS
 // SDK's save.json) is this same document as JSON text.
 import { mergeStoreDoc } from './merge.js';
+import { cleanFirstSolves } from './journal-stats.js';
 
 export const SETTINGS = { theme: 'harbor', cvd: false, leftHanded: false, haptics: true, osk: null };
 const THEMES = ['harbor', 'pine', 'desert', 'frost', 'orchard'];
@@ -54,6 +55,8 @@ export function normalizeDoc(data) {
   d.stats.wins = Math.max(0, num(s.wins));
   d.stats.wordsCompleted = Math.max(0, num(s.wordsCompleted));
   d.stats.dailyDays = Array.isArray(s.dailyDays) ? s.dailyDays.filter((x) => typeof x === 'string') : [];
+  const firstSolves = cleanFirstSolves(s.firstSolves);
+  if (Object.keys(firstSolves).length) d.stats.firstSolves = firstSolves;
   d.tutorialDone = !!data.tutorialDone;
   return d;
 }

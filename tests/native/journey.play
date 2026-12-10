@@ -25,33 +25,17 @@ frames 10
 frames 5
 click =Reveal
 frames 10
-key Enter 1
+key ArrowRight 1
+frames 3
+type CORN
 frames 3
 type PEN
 frames 3
-key Enter 1
+type RW
+frames 3
+type ET
 frames 3
 type LM
-frames 3
-key Enter 1
-frames 3
-key ArrowDown 1
-frames 3
-type ROW
-frames 3
-key Enter 1
-frames 3
-key ArrowDown 1
-frames 3
-type ENT
-frames 3
-key Enter 1
-frames 3
-key Enter 1
-frames 3
-key ArrowRight 1
-frames 3
-type CR
 frames 3
 until 120 Page complete!
 frames 10

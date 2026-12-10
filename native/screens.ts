@@ -49,16 +49,21 @@ import * as draw from "starhermit:draw";
 import { bindings, primaryPointer } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import * as C from "../js/content.js";
+import { dailyMiniForDate, dailyMiddleForDate, dailyWeekdayForDate, EASY_PLACES, easyShelfDef, easyShelfEntries, journalShelfDef, journalShelfEntries } from "../js/easy-pages.js";
+import * as R from "../js/rules.js";
+import { SCORE } from "../js/rules.js";
 import { boardSize, buildBoard, fitCell } from "./board.ts";
 import { N, tr } from "./i18n.ts";
 import * as platform from "./platform.ts";
-import {
+import { nextClue,
   ACHIEVEMENTS, app, askGiveUp, checkGrid, checkWord, clearCell, closeSub, copyInvite, currentEntryIdx, defName, dirName, doc,
   fmtTime, giveUp, leaveRound, lessonText, modesScreen, objectiveText, openSub, pauseRound, pickClue, practiceDifficultyOf,
   resumeRound, revealHint, saveSettings, session, signIn, startMode, startRound, titleScreen, toggleDir, typeLetter, typedInField,
+  canRevealCurrentWord, canUndoEdit, currentDailyDate, openDailyArchive, revealCurrentWord, selectDailyDate, startDailyPage, undoEdit,
   type Def, type Entry, show, TYPING, TYPE_ID, typingFocus, fieldShown, focusBoard,
 } from "./main.ts";
 import { palette } from "./style.ts";
+import { drawDailyArchive, drawJournalStats } from "./journal.ts";
 
 export const BOARD_ID = "board";
 
@@ -169,12 +174,13 @@ function statusLine(): string {
 }
 function topbar(L: Layout): void {
   const h = L.shortLand ? 44 : 56;
+  const brandStar = !L.phone || L.lw >= 350;
   const r = ui.style(__l10nStyle("topbar")).row("topbar", () => {
     ui.row("brand", () => {
-      star("brand-star", L.phone ? 18 : 21);
+      if (brandStar) star("brand-star", L.phone ? 18 : 21);
       // On a narrow bar the name wraps onto two lines (as the browser build's did).
-      const room = L.lw - 28 - 26 - (L.phone ? 16 : 36) - textWidth(tr("Help"), ["chip"], "button") - textWidth(tr("Settings"), ["chip"], "button") - (L.phone ? 0 : textWidth(statusLine(), ["status"]) + 12);
-      const brandStyle = ["brand", L.phone ? { text: { size: 16 } } : {}] as (string | ui.Style)[];
+      const room = L.lw - 28 - (brandStar ? 26 : 0) - (L.phone ? 16 : 36) - textWidth(tr("Help"), ["chip"], "button") - textWidth(tr("Settings"), ["chip"], "button") - (L.phone ? 0 : textWidth(statusLine(), ["status"]) + 12);
+      const brandStyle = ["brand", L.phone ? { text: { size: brandStar ? 16 : 14 } } : {}] as (string | ui.Style)[];
       if (textWidth("Crossword Journey", brandStyle) <= room) ui.style(...__l10nStyle(brandStyle)).label("Crossword Journey");
       else ui.style(...__l10nStyle(brandStyle)).paragraph("Crossword Journey", Math.max(60, room));
     }, { spacing: 8, align: "center" });
@@ -202,15 +208,28 @@ function titleScreenUi(L: Layout, bodyH: number): void {
       }
       const rest = ui.column("title-rest", () => {
         para(tr("Your travel journal awaits"), w, ["screen-heading", { text: { align: "center" } }], "title-heading");
-        para(tr("Solve clue-driven words across scenic pages. One shared grid every day."), w, ["lede", { text: { align: "center" } }], "title-lede");
-        button({ id: "btn-play", text: tr("▶ Play"), style: ["big"], act: () => { modesScreen("modes"); } });
+        para(tr("Solve clue-driven words across scenic pages. Three crosswords every day."), w, ["lede", { text: { align: "center" } }], "title-lede");
+        ui.row("title-play", () => {
+          // One tap to a puzzle: a new player gets the guided first page, everyone else the next Journey page.
+          button({ id: "btn-play", text: tr("▶ Play"), style: ["big"], act: () => {
+            if (!d.tutorialDone && !d.stats.wins) startMode("learn");
+            else startRound(C.journeyStage(Math.min(d.journey.unlocked, 40)) as Def);
+          } });
+          button({ id: "btn-journal-quick", text: tr("Journal Page"), act: () => {
+            const next = journalShelfEntries(app.shelfPlace).find(entry => d.stats.firstSolves?.[entry.id] === undefined);
+            const def = next ? journalShelfDef(next.id) as Def | null : null;
+            if (def) startRound(def);
+            else modesScreen("journal");
+          } });
+          button({ id: "btn-modes", text: tr("Choose a mode"), act: () => modesScreen("modes") });
+        }, { width: w, wrap: true, justify: "center", align: "center", gap: 8 });
         const card = (id: string, title: string, sub: string, act: () => void): Btn => ({
           id, text: title, style: ["card"], act,
           content: () => { ui.style(__l10nStyle("ink-b"), __l10nStyle({ text: { weight: "700" } })).label(title); ui.style(__l10nStyle("card-sub")).label(sub); },
         });
         const cw = L.phone ? Math.min(w, 340) : 200;
         flow("title-cards", [
-          card("btn-daily", tr("Daily Challenge"), tr("{date} · ranked", { date: new Date(platform.serverNow()).toISOString().slice(0, 10) }), () => startMode("daily")),
+          card("btn-daily", tr("Daily Challenge"), currentDailyDate(), () => startMode("daily")),
           card("btn-journey", tr("Journey"), tr("Page {n} of 40 · {stars}★", { n: Math.min(d.journey.unlocked, 40), stars }), () => modesScreen("journey")),
           card("btn-profile", tr("Profile"), platform.signedIn() ? platform.displayName() : (d.profile.name === "Guest" ? tr("Guest") : d.profile.name), () => { openSub("settings"); app.focusNext = "set-name"; }),
         ], w, 12, cw);
@@ -229,7 +248,7 @@ function titleScreenUi(L: Layout, bodyH: number): void {
 const MODE_INFO: Record<string, { name: string; desc: string; meta: string }> = {
   learn: { name: N("Learn — First Page"), desc: N("Interactive lessons: one rule at a time. ~3 minutes."), meta: N("Tutorial · unranked") },
   journey: { name: N("Journey"), desc: N("40 authored pages across five regions; mastery every eighth page."), meta: N("Progress saved locally") },
-  daily: { name: N("Daily Challenge"), desc: N("One shared grid per UTC day, synchronized to server time. ~5–15 minutes."), meta: N("Ranked leaderboard") },
+  daily: { name: N("Daily Challenge"), desc: N("Three crosswords set in one place each day."), meta: N("Ranked leaderboard") },
   practice: { name: N("Practice"), desc: N("Fresh grid at your chosen difficulty. Restart freely."), meta: N("Casual · unranked") },
   challenge: { name: N("Challenges"), desc: N("Constrained goals: time limits, few checks, big grids."), meta: N("Ranked · bonus multiplier") },
 };
@@ -262,11 +281,24 @@ function lockGlyph(id: string): void {
     },
   });
 }
+const dailySets = new Map<string, { mini: Def; middle: Def; weekday: Def }>();
+function dailyPages(date: string): { mini: Def; middle: Def; weekday: Def } {
+  const cached = dailySets.get(date);
+  if (cached) return cached;
+  const weekday = dailyWeekdayForDate(date) as Def;
+  const pages = { weekday, mini: dailyMiniForDate(date, weekday.theme) as Def, middle: dailyMiddleForDate(date, weekday.theme) as Def };
+  if (dailySets.size >= 8) dailySets.delete(dailySets.keys().next().value!);
+  dailySets.set(date, pages);
+  return pages;
+}
 function modesScreenUi(L: Layout, bodyH: number): void {
   const w = Math.min(620, L.lw - 32);
   const d = doc();
   ui.column("modes", () => {
-    para(tr("Choose a mode"), w, ["screen-heading", { text: { align: "center" } }], "modes-heading");
+    const title = app.modeView === "daily" ? tr("Daily pages") : app.modeView === "archive" ? tr("Daily archive")
+      : app.modeView === "stats" ? tr("Journal stats") : app.modeView === "easy-shelf" ? tr("Easy Shelf")
+      : app.modeView === "journal" ? tr("Journal Page") : tr("Choose a mode");
+    para(title, w, ["screen-heading", { text: { align: "center" } }], "modes-heading");
     const listH = Math.max(160, bodyH - 24 - H("modes-heading-h", 48) - 18 * 2 - 48 - 24);
     ui.scrollArea("mode-list", { width: w + 12, height: Math.min(listH, Math.max(listH, 0)) }, () => {
       ui.column("mode-items", () => {
@@ -275,8 +307,17 @@ function modesScreenUi(L: Layout, bodyH: number): void {
             const m = MODE_INFO[key]!;
             modeItem(`mode-${key}`, tr(m.name), tr(m.desc), tr(m.meta), w, () => startMode(key));
           }
+          if (L.phone) flow("shelf-links", [
+            { id: "mode-easy-shelf", text: tr("Easy Shelf"), act: () => modesScreen("easy-shelf") },
+            { id: "mode-journal", text: tr("Journal Page"), act: () => modesScreen("journal") },
+          ], w, 8, Math.floor((w - 8) / 2));
           modeItem("mode-journey", tr(MODE_INFO.journey!.name), tr(MODE_INFO.journey!.desc), tr("Unlocked through page {n} of 40", { n: d.journey.unlocked }), w, () => modesScreen("journey"));
           modeItem("mode-challenge", tr(MODE_INFO.challenge!.name), tr(MODE_INFO.challenge!.desc), tr(MODE_INFO.challenge!.meta), w, () => modesScreen("challenge"));
+          if (!L.phone) {
+            modeItem("mode-easy-shelf", tr("Easy Shelf"), tr("Everyday words and straightforward clues."), "5 × 5", w, () => modesScreen("easy-shelf"));
+            modeItem("mode-journal", tr("Journal Page"), tr("An 11 by 11 journal page with short, intersecting words."), "11 × 11", w, () => modesScreen("journal"));
+          }
+          button({ id: "mode-journal-stats", text: tr("Journal stats"), act: () => modesScreen("stats") }, w);
         } else {
           button({ id: "modes-all", text: tr("← All modes"), act: () => modesScreen("modes") }, w);
           if (app.modeView === "journey") {
@@ -291,6 +332,37 @@ function modesScreenUi(L: Layout, bodyH: number): void {
             for (const def of C.challengeDefs() as Def[]) {
               modeItem(def.id, defName(def), tr(def.blurb ?? ""), tr("Ranked · ×{n} points", { n: def.mult }), w, () => startRound(def));
             }
+          } else if (app.modeView === "daily") {
+            const date = app.dailyDate || currentDailyDate();
+            const today = date === currentDailyDate();
+            const { mini, middle, weekday } = dailyPages(date);
+            para(`${tr(C.getTheme(weekday.theme).name)} · ${date}`, w, ["mode-meta"], "daily-page-date");
+            modeItem("daily-mini", tr("Daily Mini"), tr("A short easy crossword for every day."), "5 × 5", w, () => startDailyPage(mini));
+            modeItem("daily-middle", tr("Daily Middle"), tr("A short page with a few extra crossings."), "7 × 7", w, () => startDailyPage(middle));
+            modeItem("daily-weekday", tr("Weekday challenge"), tr("Puzzle size changes through the week."),
+              `${weekday.cols} × ${weekday.rows}${today && weekday.ranked ? ` · ${tr("Ranked leaderboard")}` : ""}`, w, () => startDailyPage(weekday));
+            if (!today) button({ id: "btn-daily-today", text: tr("Today’s pages"), act: () => selectDailyDate() }, w);
+            button({ id: "btn-daily-archive", text: tr("Daily archive"), act: openDailyArchive }, w);
+          } else if (app.modeView === "archive") {
+            drawDailyArchive(w, app.archiveMonth || currentDailyDate().slice(0, 7), currentDailyDate(), d.stats.dailyDays,
+              month => { app.archiveMonth = month; }, selectDailyDate);
+          } else if (app.modeView === "stats") {
+            drawJournalStats(w, d.stats);
+          } else if (app.modeView === "easy-shelf" || app.modeView === "journal") {
+            const easy = app.modeView === "easy-shelf";
+            const getEntries = easy ? easyShelfEntries : journalShelfEntries;
+            const getDef = easy ? easyShelfDef : journalShelfDef;
+            para(easy ? tr("Everyday words and straightforward clues.") : tr("An 11 by 11 journal page with short, intersecting words."),
+              w, ["mode-meta"], "shelf-description");
+            const index = Math.max(0, EASY_PLACES.indexOf(app.shelfPlace));
+            const chosen = ui.id("shelf-place").select(tr("Place"), index, EASY_PLACES.map(place => tr(C.getTheme(place).name)));
+            if (EASY_PLACES[chosen]) app.shelfPlace = EASY_PLACES[chosen]!;
+            for (const entry of getEntries(app.shelfPlace)) {
+              const time = d.stats.firstSolves?.[entry.id];
+              const name = tr("Page {n}", { n: entry.page });
+              modeItem(`shelf-${entry.id}`, name, time ? tr("Completed · {time}", { time: fmtTime(time) }) : "",
+                null, w, () => { const def = getDef(entry.id) as Def | null; if (def) startRound(def); });
+            }
           } else {
             const DESC: Record<string, string> = { easy: N("Small 5×5 pages, common words."), medium: N("6–7 wide pages, moderate words."), hard: N("Big 7–9 wide pages, tricky words.") };
             for (const diff of ["easy", "medium", "hard"]) {
@@ -301,7 +373,11 @@ function modesScreenUi(L: Layout, bodyH: number): void {
         }
       }, { spacing: 10, padding: { start: 2, end: 10, top: 2, bottom: 2 } });
     });
-    button({ id: "btn-modes-back", text: tr("← Back"), act: () => (app.modeView === "modes" ? titleScreen() : modesScreen("modes")) });
+    button({ id: "btn-modes-back", text: tr("← Back"), act: () => {
+      if (app.modeView === "modes") titleScreen();
+      else if (app.modeView === "archive") modesScreen("daily");
+      else modesScreen("modes");
+    } });
   }, { width: L.lw, height: bodyH, spacing: 18, align: "center", justify: "center", padding: { top: 12, bottom: 12 } });
 }
 
@@ -317,7 +393,10 @@ function hudBlock(w: number): void {
   }, { spacing: 8, align: "center" });
   ui.row("hud-time", () => {
     ui.style(__l10nStyle("hud")).label(tr("Time:"));
-    ui.style(__l10nStyle("hud")).id("hud-timer").label(fmtTime(session.elapsedMs) + (st.limits.timeMs ? ` / ${fmtTime(st.limits.timeMs)}` : ""));
+    ui.style(__l10nStyle("hud")).id("hud-timer").label(fmtTime(session.elapsedMs) + (st.limits.timeMs ? ` / ${fmtTime(st.limits.timeMs)}` : "")
+      + (session.def!.par.timeMs ? ` · ★ < ${fmtTime(session.def!.par.timeMs)}` : "")
+      // the time bonus still on the table, draining as the clock runs
+      + (session.def!.par.timeMs && session.elapsedMs < session.def!.par.timeMs ? ` · +${Math.min(SCORE.TIME_BONUS_CAP, Math.floor((session.def!.par.timeMs - session.elapsedMs) / 1000) * SCORE.TIME_BONUS_PER_SEC)}` : ""));
   }, { spacing: 4 });
   ui.row("hud-score", () => { ui.style(__l10nStyle("hud")).label(tr("Score:")); ui.style(__l10nStyle("hud-score")).id("hud-score-v").label(String(st.score.total)); }, { spacing: 4 });
   ui.row("hud-streak", () => { ui.style(__l10nStyle("hud")).label(tr("Streak:")); ui.style(__l10nStyle("hud")).id("hud-streak-v").label(String(st.streak)); }, { spacing: 4 });
@@ -326,7 +405,8 @@ function hudBlock(w: number): void {
 function clueItem(idx: number, e: Entry, w: number): void {
   const st = session.state!;
   const current = currentEntryIdx() === idx;
-  const done = st.entries[idx] ? (st as unknown as { completedWords: boolean[] }).completedWords?.[idx] ?? false : false;
+  // struck only while the letters are right now (a solved word typed over is open again)
+  const done = !!st.entries[idx] && R.entryComplete(st, idx);
   const k = ui.preferences().scale;
   const size = 14.7 * ui.preferences().textScale;
   const numW = draw.measureText(String(e.number), __l10nDrawOptions({ size: size * k, weight: "800" })).width / k + 6;
@@ -351,13 +431,13 @@ function clueItem(idx: number, e: Entry, w: number): void {
       }
     },
   });
-  if (res.activated) pickClue(idx);
+  if (res.activated) { app.drawers.left = false; pickClue(idx); }
 }
 function clueLists(w: number): void {
   const d = session.def!;
   for (const dir of ["across", "down"] as const) {
     ui.style(__l10nStyle("clue-dir")).label(dirName(dir));
-    d.entries.forEach((e, idx) => { if (e.dir === dir) clueItem(idx, e, w); });
+    d.entries.map((e, idx) => ({ e, idx })).filter((x) => x.e.dir === dir).sort((a, b) => a.e.number - b.e.number).forEach((x) => clueItem(x.idx, x.e, w));
   }
 }
 function currentClueText(): string {
@@ -378,14 +458,16 @@ function typeField(w: number): void {
 }
 /** An action, then the keys back to the board. */
 const then = (fn: () => void) => (): void => { fn(); focusBoard(); };
-function actionButtons(w: number): void {
+function actionButtons(w: number, wordInTray = false, compact = false): void {
   const out = checksOut();
   // An assist pressed hands the keys back to the board (typing goes on at once).
-  button({ id: "act-check-word", text: tr("Check word"), style: ["act"], act: then(checkWord), disabled: out }, w);
-  button({ id: "act-check-grid", text: tr("Check grid"), style: ["act"], act: then(checkGrid), disabled: out }, w);
-  button({ id: "act-reveal", text: tr("Reveal letter"), style: ["act"], act: then(revealHint) }, w);
-  button({ id: "act-give-up", text: tr("Give up"), style: ["danger"], act: askGiveUp }, w);
+  button({ id: "act-check-word", text: `${tr("Check word")} · −${-SCORE.CHECK_COST}`, style: ["act"], act: then(checkWord), disabled: out }, w);
+  button({ id: "act-check-grid", text: `${tr("Check grid")} · −${-SCORE.CHECK_COST}`, style: ["act"], act: then(checkGrid), disabled: out }, w);
+  button({ id: "act-reveal", text: `${tr("Reveal letter")} · −${-SCORE.REVEAL_COST}`, style: ["act"], act: then(revealHint) }, w);
+  if (!wordInTray) button({ id: "act-reveal-word", text: `${tr("Reveal")} ${tr("Word −{n}", { n: -SCORE.REVEAL_WORD_COST })}`, style: ["act"], act: then(revealCurrentWord), disabled: !canRevealCurrentWord() }, w);
+  if (!compact) button({ id: "act-undo", text: tr("Undo"), style: ["act"], act: then(undoEdit), disabled: !canUndoEdit() }, w);
   button({ id: "act-pause", text: tr("Pause"), style: ["act"], act: () => pauseRound() }, w);
+  button({ id: "act-give-up", text: tr("Give up"), style: ["danger"], act: askGiveUp }, w);
 }
 function lessonBanner(w: number): void {
   const text = lessonText();
@@ -393,6 +475,7 @@ function lessonBanner(w: number): void {
   ui.style(__l10nStyle("banner"), __l10nStyle({ width: w })).column("banner", () => { para(text, w - 37, ["banner", { padding: 0, background: "transparent", border: { width: 0 } }], "lesson"); });
 }
 function oskShown(): boolean { return doc().settings.osk ?? primaryPointer() === "coarse"; }
+function wordFitsTray(width: number, side: boolean): boolean { return !side && width >= 360; }
 function tray(L: Layout, w: number, side: boolean, h = 0): ui.Rect {
   const show = oskShown();
   const left = doc().settings.leftHanded;
@@ -418,14 +501,29 @@ function tray(L: Layout, w: number, side: boolean, h = 0): ui.Rect {
     const items: Btn[] = [
       { id: "tray-keys", text: tr("ABC"), style: ["act"], selected: show, act: () => { doc().settings.osk = !show; saveSettings(); } },
       { id: "tray-check", text: tr("Check"), style: ["act"], act: then(checkWord), disabled: checksOut() },
-      { id: "tray-reveal", text: tr("Reveal"), style: ["act"], act: then(revealHint) },
+      { id: "tray-reveal", text: tr("Reveal"), style: ["act"], act: then(revealHint), content: () => ui.style({ text: { align: "center", ...(ui.preferences().highContrast ? {} : { color: "#ffffff" }) } }).label(`${tr("Reveal")}\n−${-SCORE.REVEAL_COST}`) },
+      { id: "tray-undo", text: tr("Undo"), style: ["act"], act: then(undoEdit), disabled: !canUndoEdit() },
       { id: "tray-dir", text: session.sel.dir === "across" ? tr("Across ⇄") : tr("Down ⇄"), style: ["act"], act: then(toggleDir) },
       { id: "tray-pause", text: tr("Pause"), style: ["act"], act: () => pauseRound() },
     ];
+    const showWord = wordFitsTray(w, side);
+    const perRow = side ? 3 : inner >= 620 ? 7 : showWord ? 4 : 3;
+    const bw = Math.min(180, Math.floor((inner - (perRow - 1) * 8) / perRow));
+    if (showWord) {
+      const cost = -SCORE.REVEAL_WORD_COST;
+      items.splice(3, 0, {
+        id: "tray-reveal-word", text: tr("Reveal word · {n} points", { n: cost }), style: ["act"],
+        act: then(revealCurrentWord), disabled: !canRevealCurrentWord(),
+        content: () => para(`${tr("Reveal")}\n${tr("Word −{n}", { n: cost })}`, bw - 14,
+          [{ text: { align: "center", ...(ui.preferences().highContrast ? {} : { color: "#ffffff" }) } }]),
+      });
+    }
     if (left) items.reverse();
-    const perRow = side ? 3 : inner >= 560 ? 5 : 3;
-    const bw = Math.floor((inner - (perRow - 1) * 8) / perRow);
-    flow("tray-actions", items, inner, 8, Math.min(180, bw));
+    if (showWord) {
+      ui.grid("tray-actions", () => {
+        for (const item of items) button({ ...item, style: ["act", { padding: { start: 6, end: 6 } }] }, bw);
+      }, { columns: Array.from({ length: perRow }, () => ({ fr: 1 })), width: inner, gap: 8 });
+    } else flow("tray-actions", items, inner, 8, bw);
   }, { width: w, spacing: 6, padding: { top: 8, bottom: 8, start: 10, end: 10 }, align: "center", ...(side ? { justify: "end" as const, height: h } : {}) });
 }
 function backspaceGlyph(): void {
@@ -440,10 +538,6 @@ function backspaceGlyph(): void {
       draw.line(x + 20 * k, y + 5 * k, x + 12 * k, y + h - 5 * k, c, 2 * k);
     },
   });
-}
-function drawer(id: string, label: string, open: boolean, toggle: () => void, w: number, body: () => void): void {
-  button({ id, text: open ? label.replace("▾", "▴") : label, style: ["toggle-btn"], act: toggle }, w);
-  if (open) ui.column(`${id}-body`, body, { spacing: 12 });
 }
 function playScreen(L: Layout, bodyH: number): void {
   const left = doc().settings.leftHanded;
@@ -495,7 +589,8 @@ function playScreen(L: Layout, bodyH: number): void {
   const side = L.shortLand;
   const trayW = side ? Math.min(400, Math.floor(L.lw * 0.46)) : L.lw;
   const mainW = side ? L.lw - trayW : L.lw;
-  const trayH = side ? bodyH : H("tray", 180);
+  const reading = !side && app.drawers.left;
+  const trayH = side ? bodyH : reading ? 0 : H("tray", 180);
   const mainH = side ? bodyH : bodyH - trayH;
   const contentW = Math.min(mainW - 24, 900);
   const clueH = H("board-clue", 30);
@@ -504,21 +599,34 @@ function playScreen(L: Layout, bodyH: number): void {
   const main = (): void => {
     ui.scrollArea("play-scroll", { width: mainW, height: mainH }, () => {
       ui.column("play-col", () => {
-        const bc = para(currentClueText(), Math.min(contentW, boardSize(cell).width + 40), ["board-clue", { text: { align: "center" } }], "board-clue");
+        const rowW = Math.min(contentW, Math.max(boardSize(cell).width + 40, 520));
+        const bc = ui.row("clue-row", () => {
+          button({ id: "clue-prev", text: "‹", style: ["act"], act: then(() => nextClue(-1)) }, 44);
+          para(currentClueText(), rowW - 104, ["board-clue", { text: { align: "center" } }], "board-clue");
+          button({ id: "clue-next", text: "›", style: ["act"], act: then(() => nextClue(1)) }, 44);
+        }, { spacing: 8, align: "center", justify: "center", minHeight: 52 } as ui.Layout); // two clue lines: the board never jumps
         track("board-clue", bc);
         buildBoard(BOARD_ID, cell);
         const b = ui.column("banner-wrap", () => lessonBanner(Math.min(contentW, 560)), {});
         track("banner", b);
-        drawer("drawer-left", tr("Objective & clues ▾"), app.drawers.left, () => { app.drawers.left = !app.drawers.left; }, contentW, () => {
-          ui.style(__l10nStyle("rail-block")).column("rail-hud", () => hudBlock(contentW - 30), { width: contentW, spacing: 6 });
+        const half = Math.floor((contentW - 8) / 2);
+        const toggle = (id: string, label: string, side: "left" | "right"): void => {
+          button({ id, text: app.drawers[side] ? label.replace("▾", "▴") : label, style: ["toggle-btn"], act: () => { app.drawers[side] = !app.drawers[side]; } }, half);
+        };
+        ui.row("drawer-toggles", () => {
+          toggle("drawer-left", tr("Objective & clues ▾"), "left");
+          toggle("drawer-right", tr("Clue & actions ▾"), "right");
+        }, { spacing: 8 });
+        if (app.drawers.left) ui.column("drawer-left-body", () => {
           ui.style(__l10nStyle("rail-block")).column("rail-clues", () => {
             ui.style(__l10nStyle("rail-heading")).label(tr("Clues").toUpperCase());
             ui.column("clue-lists", () => clueLists(contentW - 30), { spacing: 4 });
           }, { width: contentW, spacing: 8 });
-        });
-        drawer("drawer-right", tr("Clue & actions ▾"), app.drawers.right, () => { app.drawers.right = !app.drawers.right; }, contentW, () => {
-          ui.style(__l10nStyle("rail-block")).column("rail-actions", () => actionButtons(contentW - 30), { width: contentW, spacing: 8 });
-        });
+          ui.style(__l10nStyle("rail-block")).column("rail-hud", () => hudBlock(contentW - 30), { width: contentW, spacing: 6 });
+        }, { spacing: 12 });
+        if (app.drawers.right) ui.column("drawer-right-body", () => {
+          ui.style(__l10nStyle("rail-block")).column("rail-actions", () => actionButtons(contentW - 30, wordFitsTray(trayW, side), true), { width: contentW, spacing: 8 });
+        }, { spacing: 12 });
       }, { width: mainW, spacing: 10, align: "center", padding: { top: 12, bottom: 12 } });
     });
   };
@@ -531,8 +639,7 @@ function playScreen(L: Layout, bodyH: number): void {
   } else {
     ui.column("play", () => {
       main();
-      const t = tray(L, trayW, false);
-      track("tray", t);
+      if (!reading) track("tray", tray(L, trayW, false));
     }, { width: L.lw, height: bodyH, spacing: 0 });
   }
 }
@@ -561,7 +668,7 @@ function resultsScreen(L: Layout, bodyH: number): void {
           [tr("Words"), st.score.words],
           [tr("Streak bonus (best ×{n})", { n: st.bestStreak }), st.score.streak],
           [tr("Time bonus"), st.score.time],
-          [tr("Assists ({checks} checks, {reveals} reveals)", { checks: st.checksUsed, reveals: st.revealsUsed }), st.score.assists],
+          [`${tr("Check")} ${st.checksUsed} · ${tr("Reveal")} ${st.revealsUsed}`, st.score.assists],
           [tr("Completion bonus"), st.score.complete],
         ];
         ui.grid("breakdown", () => {
@@ -569,7 +676,7 @@ function resultsScreen(L: Layout, bodyH: number): void {
         }, { columns: [{ fr: 1 }, { width: "auto", align: "end" }], gap: { row: 4, column: 16 }, width: inner });
         ui.style(__l10nStyle("rule")).widget("", { role: "none", size: { width: inner, height: 2 } });
         ui.row("bd-total", () => { ui.style(__l10nStyle("bd-total")).label(tr("Total")); ui.spacer(); ui.style(__l10nStyle("bd-total")).id("bd-total-v").label(String(st.score.total)); }, { width: inner, align: "center" });
-        para(`${defName(d)} · ${fmtTime(st.elapsedMs)} · ` + tr("{done}/{total} words · {invalid} invalid actions", { done: st.wordsDone, total: st.entries.length, invalid: st.invalid }) + ` · ${d.ranked ? tr("ranked") : tr("unranked")}`,
+        para(`${defName(d)} · ${fmtTime(st.elapsedMs)} · ` + `${tr("Words")} ${st.wordsDone}/${st.entries.length}` + ` · ${d.ranked ? tr("ranked") : tr("unranked")}`,
           inner, ["meta"], "results-meta");
         if (session.newAchievements.length) {
           ui.style(__l10nStyle("meta")).label(tr("Achievements unlocked"));
@@ -588,11 +695,26 @@ function resultsScreen(L: Layout, bodyH: number): void {
         const n = Number(d.id.replace("journey-", ""));
         if (n < 40) { nextText = tr("Next page: {n}", { n: n + 1 }); next = () => startRound(C.journeyStage(n + 1) as Def); }
         else { nextText = tr("Journey complete — Daily"); next = () => startMode("daily"); }
-      } else if (d.mode === "learn") { nextText = tr("Try the Daily Challenge"); next = () => startMode("daily"); }
+      } else if (d.mode === "learn") { nextText = tr("Next page: {n}", { n: 1 }); next = () => startRound(C.journeyStage(1) as Def); }
       else if (d.mode === "practice") { nextText = tr("New practice grid"); next = () => startRound(C.practiceDef(practiceDifficultyOf(d)) as Def); }
+      else if (d.mode === "daily") { nextText = tr("Daily pages"); next = () => selectDailyDate(d.dailyDate ?? currentDailyDate()); }
+      else if (d.mode === "easy-shelf" || d.mode === "journal") {
+        const easy = d.mode === "easy-shelf";
+        const entries = (easy ? easyShelfEntries : journalShelfEntries)(d.theme);
+        const following = entries[entries.findIndex(entry => entry.id === d.id) + 1];
+        if (won && following) {
+          const getDef = easy ? easyShelfDef : journalShelfDef;
+          nextText = tr("Next page: {n}", { n: following.page });
+          next = () => { const def = getDef(following.id) as Def | null; if (def) startRound(def); };
+        } else {
+          nextText = easy ? tr("Easy Shelf") : tr("Journal Page");
+          next = () => modesScreen(easy ? "easy-shelf" : "journal");
+        }
+      }
+      const retry: Btn = { id: "btn-retry", text: tr("Retry"), style: [won ? "card" : "big"], act: () => startRound(d, !!d.tutorial && !doc().tutorialDone) };
+      const onward: Btn = { id: "btn-next", text: nextText, style: [won ? "big" : "card"], act: next };
       flow("results-actions", [
-        { id: "btn-retry", text: tr("Retry"), style: ["big"], act: () => startRound(d, !!d.tutorial && !doc().tutorialDone) },
-        { id: "btn-next", text: nextText, style: ["card"], act: next },
+        ...(won ? [onward, retry] : [retry, onward]),
         { id: "btn-results-home", text: tr("Home"), act: () => titleScreen() },
       ], w, 12);
     }, { width: L.lw, spacing: 18, align: "center", padding: { top: 24, bottom: 24 } });

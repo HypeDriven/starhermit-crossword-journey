@@ -41,7 +41,8 @@ export function fitCell(availW: number, availH: number, min: number, bigCap: num
   const byW = (availW - PAD * 2 - (d.cols - 1) * GAP) / d.cols;
   const byH = (availH - PAD * 2 - (d.rows - 1) * GAP) / d.rows;
   const cap = Math.max(56, bigCap);
-  return Math.max(min, Math.floor(Math.min(cap, byW, byH)));
+  const floor = Math.max(d.cols > 9 ? Math.min(min, 20) : min, 1);
+  return Math.max(floor, Math.floor(Math.min(cap, byW, byH)));
 }
 
 function mix(a: string, b: string, t: number): string {
@@ -115,6 +116,9 @@ export function buildBoard(id: string, cell: number): void {
           : { y: 8, blur: 24, color: "#00000059" },
       });
       const cs = cell * k, gap = GAP * k, pad = PAD * k;
+      // A finished word lights up gold for a moment (steady, not swelling, with reduced motion).
+      const flash = session.flash;
+      const age = flash ? frame().time - flash.at : Infinity;
       const pulse = ws.reducedMotion ? 0 : 0.5 - 0.5 * Math.cos(frame().time * Math.PI * 2 / 1.4);
       for (let i = 0; i < st.cells.length; i++) {
         const c = st.cells[i];
@@ -153,6 +157,17 @@ export function buildBoard(id: string, cell: number): void {
         if (i === focusCell) draw.strokeRect(x + 1.5 * k, y + 1.5 * k, cs - 3 * k, cs - 3 * k, accent, (3 + 2 * pulse) * k);
         else if (selected) draw.strokeRect(x + 1.5 * k, y + 1.5 * k, cs - 3 * k, cs - 3 * k, sc, 3 * k);
       }
+      if (flash && age >= 0 && age < 1.2 && !hc) {
+        const fade = 1 - age / 1.2;
+        flash.cells.forEach((i, n) => {
+          const x = r.x + pad + R.colOf(st, i) * (cs + gap), y = r.y + pad + R.rowOf(st, i) * (cs + gap);
+          // The glow runs along the word, one square after the next.
+          const t = ws.reducedMotion ? 1 : Math.max(0, Math.min(1, (age - n * 0.05) / 0.18));
+          const grow = ws.reducedMotion ? 0 : Math.sin(t * Math.PI) * cs * 0.08;
+          const alpha = Math.round(fade * t * 150).toString(16).padStart(2, "0");
+          draw.box(x - grow, y - grow, cs + grow * 2, cs + grow * 2, { radius: 6 * k, background: `#ffc83d${alpha}`, border: { width: 2 * k, color: `#e09a00${alpha}` } });
+        });
+      }
     },
   });
   // squares for screen readers and play scripts
@@ -164,7 +179,8 @@ export function buildBoard(id: string, cell: number): void {
     ui.id(`cell-${i}`).target(cellLabel(i, numbers), { x, y, width: cell * k, height: cell * k }, { role: "button" });
   }
   // a tap: pressed and released on the same square of the board
-  if (tapAt && tapAt.frame >= frame().frame - 1) {
+  // The tap that opened this page (a card above the grid) must not also pick a square.
+  if (tapAt && tapAt.frame >= frame().frame - 1 && tapAt.frame > app.openedFrame) {
     const t = tapAt;
     tapAt = null;
     if (active() && !app.confirmGiveUp) {

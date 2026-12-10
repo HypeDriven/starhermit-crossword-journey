@@ -27,6 +27,8 @@ import * as ui from "starhermit:ui";
 import { requestSignIn } from "starhermit:platform";
 import * as R from "../js/rules.js";
 import * as C from "../js/content.js";
+import { utcDay } from "../js/journal-calendar.js";
+import { noteFirstSolve } from "../js/journal-stats.js";
 import * as audio from "./audio.ts";
 import * as dio from "./diorama.ts";
 import { N, tr } from "./i18n.ts";
@@ -42,8 +44,8 @@ export interface Def {
   id: string; name: string; seed: string; mode: string; rows: number; cols: number; cells: (string | null)[];
   entries: Entry[]; limits: { timeMs: number | null; checks: number | null; mistakes: number | null };
   par: { timeMs: number | null }; mult: number; mechanics: string[]; ranked: boolean; blurb?: string; pattern: string;
-  maxDifficulty: number; v: number; theme: string;
-  tutorial?: { steps: { text: string; require: { type: string; entry?: number }; focus?: number }[] };
+  maxDifficulty: number; v: number; theme: string; dailyDate?: string; dailyPage?: string; shelfPage?: number;
+  tutorial?: { steps: { text: string; require: { type: string; entry?: number }; focus?: number }[] } | null;
 }
 export interface Cell { sol: string; cur: string; flag: number }
 export interface State {
@@ -54,16 +56,19 @@ export interface State {
   limits: { timeMs: number | null; checks: number | null; mistakes: number | null };
 }
 export interface Cmd { type: string; cell?: number; ch?: string; scope?: string; entry?: number; id?: number; at?: number }
-interface GameEvent { type: string; entry?: number; streak?: number; correct?: boolean; wrong?: number[] }
+interface GameEvent { type: string; entry?: number; cell?: number; streak?: number; correct?: boolean; wrong?: number[] }
 export type Phase = "title" | "modes" | "active" | "paused" | "resolving" | "results";
 export type Sub = null | "settings" | "help";
-export type ModeView = "modes" | "journey" | "challenge" | "practice";
+export type ModeView = "modes" | "journey" | "challenge" | "practice" | "daily" | "archive" | "stats" | "easy-shelf" | "journal";
 
 // ------------------------------------------------------------------ app state
 export const app = {
   phase: "title" as Phase,
   sub: null as Sub,
   modeView: "modes" as ModeView,
+  dailyDate: "",
+  archiveMonth: "",
+  shelfPlace: "harbor",
   /** Frame the screen opened on (the press that opened it must not also act on it). */
   openedFrame: 0,
   /** Widget to focus once the screen is built. */
@@ -85,6 +90,8 @@ export const session = {
   tutorialStep: 0,
   tutorial: false,
   timeWarned: false,
+  /** The last completed word's squares and when, for the board's gold flash. */
+  flash: null as { cells: number[]; at: number } | null,
   /** The tutorial's pulsing square (null: none). */
   tutorialFocus: null as number | null,
   /** The results' local replay check passed. */
@@ -121,7 +128,8 @@ function haptic(ms = 12): void { if (doc().settings.haptics) { try { vibrate(ms)
 /** Display name of a round definition (definitions keep English names). */
 export function defName(d: Def | null): string {
   if (!d) return "";
-  if (d.mode === "daily") return tr("Daily — {date}", { date: d.id.replace("daily-", "") });
+  if (d.mode === "daily" && !d.dailyPage) return tr("Daily — {date}", { date: d.dailyDate ?? d.id.replace("daily-", "") });
+  if (d.shelfPage) return tr("{place} · Page {n}", { place: tr(C.getTheme(d.theme).name), n: d.shelfPage });
   if (d.mode === "practice") {
     const m = /^practice-(easy|medium|hard)/.exec(d.id);
     return tr("Practice ({difficulty})", { difficulty: tr(m ? m[1]! : "medium") });
@@ -195,6 +203,20 @@ export function modesScreen(view: ModeView = "modes"): void {
   app.modeView = view;
   show("modes", view === "modes" ? "mode-learn" : "modes-all");
 }
+export function currentDailyDate(): string { return utcDay(platform.serverNow()); }
+export function selectDailyDate(date = currentDailyDate()): void {
+  if (date > currentDailyDate()) return;
+  app.dailyDate = date;
+  modesScreen("daily");
+}
+export function openDailyArchive(): void {
+  app.archiveMonth = (app.dailyDate || currentDailyDate()).slice(0, 7);
+  modesScreen("archive");
+}
+export function startDailyPage(def: Def): void {
+  const day = app.dailyDate || currentDailyDate();
+  startRound({ ...def, dailyDate: day, ranked: day === currentDailyDate() && def.ranked });
+}
 
 // ------------------------------------------------------------------ round lifecycle
 function firstPlayableCell(def: Def): number | null {
@@ -203,6 +225,9 @@ function firstPlayableCell(def: Def): number | null {
 }
 export function startRound(def: Def, tutorial = false): void {
   audio.unlock();
+  if (def.mode === "daily" && def.ranked && def.dailyDate && def.dailyDate !== currentDailyDate()) {
+    def = { ...def, ranked: false };
+  }
   session.def = def;
   session.state = R.createGame(def) as State;
   session.commands = [];
@@ -213,6 +238,7 @@ export function startRound(def: Def, tutorial = false): void {
   session.tutorial = tutorial && !!def.tutorial?.steps.length;
   session.tutorialFocus = null;
   session.timeWarned = false;
+  session.flash = null;
   session.elapsedMs = 0;
   session.lbLine = null;
   dio.setSeed(def.seed);
@@ -223,7 +249,7 @@ export function startRound(def: Def, tutorial = false): void {
 }
 export function startMode(key: "learn" | "daily" | "practice"): void {
   if (key === "learn") startRound(C.learnDef() as Def, true);
-  else if (key === "daily") startRound(C.dailyForDate(new Date(platform.serverNow())) as Def);
+  else if (key === "daily") selectDailyDate();
   else modesScreen("practice");
 }
 export function practiceDifficultyOf(def: Def): string {
@@ -262,8 +288,9 @@ function applyRoundOutcome(st: State): void {
   if (st.status !== "won") return;
   p.stats.wins++;
   p.stats.wordsCompleted += st.wordsDone;
+  if (d.mode !== "learn") noteFirstSolve(p.stats, d.id, st.elapsedMs);
   if (d.mode === "daily") {
-    const day = d.id.replace("daily-", "");
+    const day = d.dailyDate ?? d.id.replace("daily-", "");
     if (!p.stats.dailyDays.includes(day)) p.stats.dailyDays.push(day);
   }
   unlockAchievement("first-completion", true);
@@ -323,6 +350,10 @@ function precheck(cmd: Cmd): string | null {
       if (c.cur !== "" && c.cur === c.sol) return "already-correct";
       return null;
     }
+    case "revealWord":
+      if (!Number.isInteger(cmd.entry) || !st.entries[cmd.entry!]) return "bad-word";
+      return R.canRevealWord(st, cmd.entry) ? null : "already-correct";
+    case "undo": return R.canUndo(st) ? null : "nothing-to-undo";
     case "giveUp": return null;
     default: return "unknown-command";
   }
@@ -336,6 +367,7 @@ const ERROR_TEXT: Record<string, string> = {
   "out-of-order": N("Action arrived out of order."),
   "check-limit": N("No checks left for this round."),
   "nothing-to-clear": N("That square is already empty."),
+  "nothing-to-undo": N("There is no edit to undo."),
   "already-correct": N("That letter is already correct."),
   "unknown-command": N("Unknown action."),
   "not-active": N("The round is over."),
@@ -363,6 +395,7 @@ function dispatch(cmd: Cmd): { error?: string } | null {
   return r;
 }
 
+let pendingWordToast = "";
 function handleEvents(events: GameEvent[]): void {
   for (const ev of events) {
     switch (ev.type) {
@@ -371,15 +404,21 @@ function handleEvents(events: GameEvent[]): void {
         audio.play("word");
         haptic(20);
         const e = session.state!.entries[ev.entry!]!;
-        const streak = ev.streak;
-        toast(tr("Word complete: {number} {dir} (streak {streak})", { number: e.number, dir: dirName(e.dir), streak: streak ?? 0 }));
+        // A toast is also announced: one per frame, however many words a slow frame completes.
+        session.flash = { cells: [...(session.flash && frame().time - session.flash.at < 0.1 ? session.flash.cells : []), ...session.def!.entries[ev.entry!]!.cells], at: frame().time };
+        pendingWordToast = tr("Word complete: {number} {dir} (streak {streak})", { number: e.number, dir: dirName(e.dir), streak: ev.streak ?? 0 });
         break;
       }
       case "check":
         audio.play("check");
         if (ev.wrong?.length) { const n = ev.wrong.length; announceError(tr(n > 1 ? "{n} wrong letters flagged." : "{n} wrong letter flagged.", { n })); }
         break;
-      case "reveal": audio.play("reveal"); break;
+      case "reveal": case "reveal-word": audio.play("reveal"); break;
+      case "undo":
+        if (ev.cell !== undefined) session.sel.cell = ev.cell;
+        audio.play("key");
+        ui.announce(tr("Edit undone."));
+        break;
       case "win": audio.play("win"); haptic(60); break;
       case "lose": audio.play("lose"); haptic(60); break;
       default: break;
@@ -434,7 +473,13 @@ function announceClue(): void {
   if (ei < 0) return;
   const e = session.def!.entries[ei]!;
   const text = `${e.number} ${dirName(e.dir)} — ${e.clue}`;
-  if (text !== lastClueAnnounced) { lastClueAnnounced = text; ui.announce(text, { politeness: "polite" }); }
+  pendingClue = text;
+}
+// Several moves can land in one slow frame: only the clue the player ends on is spoken.
+let pendingClue = "";
+function flushClueAnnouncement(): void {
+  if (pendingClue && pendingClue !== lastClueAnnounced) { lastClueAnnounced = pendingClue; ui.announce(pendingClue, { politeness: "polite" }); }
+  pendingClue = "";
 }
 export function onCellTap(i: number): void {
   if (!active() || !session.state?.cells[i]) return;
@@ -442,7 +487,8 @@ export function onCellTap(i: number): void {
   if (session.sel.cell === i) {
     // A second tap toggles the direction when the square has both.
     const at = entriesAt(i);
-    if (at.across >= 0 && at.down >= 0) session.sel.dir = session.sel.dir === "across" ? "down" : "across";
+    // "Tap the highlighted square" in the first lesson must not flip it to Down.
+    if (at.across >= 0 && at.down >= 0 && !(session.tutorialFocus === i)) session.sel.dir = session.sel.dir === "across" ? "down" : "across";
   } else {
     const at = entriesAt(i);
     session.sel = { cell: i, dir: at[session.sel.dir] >= 0 ? session.sel.dir : (at.across >= 0 ? "across" : "down") };
@@ -479,34 +525,72 @@ function moveSelection(dr: number, dc: number): void {
   announceClue();
 }
 export function nextClue(delta: number): void { nextEntry(delta); }
+/** Entry indexes as the clue list shows them: Across by number, then Down by number. */
+function clueOrder(entries: Def["entries"]): number[] {
+  return entries.map((_, i) => i).sort((a, b) => Number(entries[a]!.dir === "down") - Number(entries[b]!.dir === "down") || entries[a]!.number - entries[b]!.number);
+}
 function nextEntry(delta: number): void {
   const d = session.def;
   const ei = currentEntryIdx();
   if (!d || ei < 0) return;
-  const n = d.entries.length;
-  const next = d.entries[(ei + delta + n) % n]!;
+  const order = clueOrder(d.entries);
+  const n = order.length;
+  const next = d.entries[order[(order.indexOf(ei) + delta + n) % n]!]!;
   session.sel = { cell: next.cells[0]!, dir: next.dir };
   announceClue();
 }
-function advanceAfterLetter(): void {
+function advanceAfterLetter(correcting = false): void {
   const st = session.state!;
   const ei = currentEntryIdx();
   if (ei < 0) return;
+  // A word that is finished (and right) hands the cursor to the next unfinished clue.
+  if (R.entryComplete(st, ei) && jumpToUnfinished(ei)) return;
   const cells = session.def!.entries[ei]!.cells;
   const pos = cells.indexOf(session.sel.cell!);
   for (let k = pos + 1; k < cells.length; k++) {
     const i = cells[k]!;
-    if (R.canType(st, i) && st.cells[i]!.cur === "") { session.sel.cell = i; return; }
+    // Filling skips letters already there; typing over one (a correction) goes square by square.
+    if (!correcting && R.canType(st, i) && st.cells[i]!.cur === "") { session.sel.cell = i; return; }
   }
   for (let k = pos + 1; k < cells.length; k++) {
     if (R.canType(st, cells[k]!)) { session.sel.cell = cells[k]!; return; }
   }
 }
+function jumpToUnfinished(from: number): boolean {
+  const st = session.state!, entries = session.def!.entries;
+  const order = clueOrder(entries);
+  for (let k = 1; k < order.length; k++) {
+    const idx = order[(order.indexOf(from) + k) % order.length]!;
+    if (R.entryComplete(st, idx)) continue;
+    const e = entries[idx]!;
+    const cell = e.cells.find((i) => R.canType(st, i) && st.cells[i]!.cur === "") ?? e.cells.find((i) => st.cells[i]!.cur !== st.cells[i]!.sol) ?? e.cells[0]!;
+    session.sel = { cell, dir: e.dir };
+    announceClue();
+    return true;
+  }
+  return false;
+}
 export function typeLetter(ch: string): void {
   if (!active() || session.sel.cell === null) return;
   audio.unlock();
-  const r = dispatch({ type: "letter", cell: session.sel.cell, ch: ch.toUpperCase() });
-  if (r && !r.error && active()) advanceAfterLetter();
+  const letter = ch.toUpperCase();
+  // A locked square keeps its letter: typing it steps over, any other letter goes into the next open square.
+  if (!R.canType(session.state, session.sel.cell)) {
+    const from = session.sel.cell;
+    const same = session.state!.cells[from]!.sol === letter;
+    advanceAfterLetter();
+    if (same || session.sel.cell === from || !R.canType(session.state, session.sel.cell)) return;
+  }
+  const correcting = session.state!.cells[session.sel.cell]!.cur !== "";
+  const r = dispatch({ type: "letter", cell: session.sel.cell, ch: letter });
+  if (r && !r.error && active()) { advanceAfterLetter(correcting); noteFullButWrong(); }
+}
+/** Every square filled and the page still open: say so once, instead of sitting silent. */
+let toldFull = false;
+function noteFullButWrong(): void {
+  const full = session.state!.cells.every((c) => !c || c.cur !== "");
+  if (full && !toldFull) toast(tr("Almost! Some letters are off — try Check."));
+  toldFull = full;
 }
 export function clearCell(): void {
   if (!active() || session.sel.cell === null) return;
@@ -525,6 +609,16 @@ export function revealHint(): void {
   if (!hint) { announceError(tr("Nothing to reveal — the grid is complete.")); return; }
   session.sel.cell = hint.cell;
   dispatch({ type: "reveal", cell: hint.cell });
+}
+export function canRevealCurrentWord(): boolean {
+  return !!session.state && R.canRevealWord(session.state, currentEntryIdx());
+}
+export function canUndoEdit(): boolean { return !!session.state && R.canUndo(session.state); }
+export function revealCurrentWord(): void {
+  if (active() && canRevealCurrentWord()) dispatch({ type: "revealWord", entry: currentEntryIdx() });
+}
+export function undoEdit(): void {
+  if (active() && canUndoEdit()) dispatch({ type: "undo" });
 }
 /** Give up asks first (the inline confirm on the play screen, the browser build's confirm()). */
 export function askGiveUp(): void {
@@ -564,7 +658,11 @@ function showTutorialStep(): void {
   if (session.tutorialStep >= steps.length) return;
   const step = steps[session.tutorialStep]!;
   ui.announce(tr("Lesson {n} of {total}: {text}", { n: session.tutorialStep + 1, total: steps.length, text: stepText(step) }).slice(0, 500), { politeness: "polite" });
-  if (step.focus != null) { session.tutorialFocus = step.focus; session.sel.cell = step.focus; }
+  if (step.focus != null) {
+    session.tutorialFocus = step.focus;
+    // The first two lessons are about 1 Across: typing must go across.
+    session.sel = { cell: step.focus, dir: "across" };
+  }
 }
 function advanceTutorial(events: GameEvent[]): void {
   const tut = session.def?.tutorial;
@@ -578,7 +676,7 @@ function advanceTutorial(events: GameEvent[]): void {
     case "complete-entry": done = R.entryComplete(st, req.entry); break;
     case "any-word": done = events.some((e) => e.type === "word"); break;
     case "any-check": done = events.some((e) => e.type === "check"); break;
-    case "any-reveal": done = events.some((e) => e.type === "reveal"); break;
+    case "any-reveal": done = events.some((e) => e.type === "reveal" || e.type === "reveal-word"); break;
     case "grid-complete": done = st.status === "won"; break;
     default: break;
   }
@@ -646,15 +744,21 @@ export function typingFocus(): string {
 export const TYPING = "@typing";
 export function focusBoard(): void { app.focusNext = TYPING; app.openedFrame = frame().frame; }
 const LETTER_ACTIONS = ["checkword", "checkgrid", "reveal"];
-let lastKeyCode = "";
+let letterCodes = new Set<string>();
 let lastKeyFrame = -1;
 const held = (...codes: string[]): boolean => codes.some((c) => isKeyDown(c));
 onKey((e) => {
   if (!e.pressed) return;
-  lastKeyCode = e.code;
+  if (lastKeyFrame !== frame().frame) letterCodes = new Set();
   lastKeyFrame = frame().frame;
+  if (/^Key[A-Z]$/.test(e.code)) letterCodes.add(e.code);
   if (!active() || app.sub || app.confirmGiveUp) return;
   const shift = held("ShiftLeft", "ShiftRight");
+  if (e.code === "KeyZ" && !e.repeat && !shift && !held("AltLeft", "AltRight")
+    && held("ControlLeft", "ControlRight", "MetaLeft", "MetaRight")) {
+    undoEdit();
+    return;
+  }
   if (ui.capturingKeys()) {
     if (!fieldFocused()) return;
     switch (e.code) {
@@ -699,7 +803,8 @@ onAction((e) => {
   if (!active() || app.sub || app.confirmGiveUp) return;
   const kb = e.source === "keyboard";
   const onBoard = boardFocused();
-  const letterKey = kb && lastKeyFrame === frame().frame && /^Key[A-Z]$/.test(lastKeyCode);
+  // (several keys can land in one slow frame: any bound letter among them counts)
+  const letterKey = kb && lastKeyFrame === frame().frame && bindings(e.action).some((b) => b.device === "keyboard" && letterCodes.has(b.code));
   switch (e.action) {
     case "up": case "down": case "left": case "right": {
       // The keyboard's arrows always steer the board (the browser build's window keydown); a pad's
@@ -762,6 +867,9 @@ onUpdate(() => {
   applyLook();
   audio.update();
   watchdog();
+  flushClueAnnouncement();
+  if (pendingWordToast && active()) toast(pendingWordToast);
+  pendingWordToast = "";
 });
 onRender(__l10nRender(() => {
   const f = frame();

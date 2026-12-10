@@ -15,6 +15,8 @@ export function plan(def, { check = false, reveal = false, after = 1 } = {}) {
   const sel = { cell: def.cells.findIndex((c) => c !== null), dir: 'across' };
   const cur = () => { const a = entriesAt(sel.cell); return a[sel.dir] >= 0 ? a[sel.dir] : a.across >= 0 ? a.across : a.down; };
   const steps = [];
+  const order = def.entries.map((_, i) => i).sort((a, b) => Number(def.entries[a].dir === 'down') - Number(def.entries[b].dir === 'down') || def.entries[a].number - def.entries[b].number);
+  const after_ = (ei, k) => order[(order.indexOf(ei) + k) % order.length];
   let typed = '';
   const flush = () => { if (typed) steps.push({ type: typed }); typed = ''; };
   let done = 0;
@@ -35,15 +37,29 @@ export function plan(def, { check = false, reveal = false, after = 1 } = {}) {
           for (let k = pos0; k < cells.indexOf(nx); k++) steps.push({ key: arrow });
           sel.cell = i = nx;
         }
+        const correcting = st.cells[i].cur !== '';
         apply({ type: 'letter', cell: i, ch: st.cells[i].sol });
         typed += st.cells[i].sol;
         const pos = cells.indexOf(i);
         let next = null;
-        for (let k = pos + 1; k < cells.length; k++) if (R.canType(st, cells[k]) && st.cells[cells[k]].cur === '') { next = cells[k]; break; }
+        if (!correcting) for (let k = pos + 1; k < cells.length; k++) if (R.canType(st, cells[k]) && st.cells[cells[k]].cur === '') { next = cells[k]; break; }
         if (next === null) for (let k = pos + 1; k < cells.length; k++) if (R.canType(st, cells[k])) { next = cells[k]; break; }
+        if (R.entryComplete(st, ei)) {
+          // the cursor jumps to the next unfinished clue
+          for (let k = 1; k < def.entries.length; k++) {
+            const idx = after_(ei, k);
+            if (R.entryComplete(st, idx)) continue;
+            const e = def.entries[idx];
+            sel.cell = e.cells.find((c) => R.canType(st, c) && st.cells[c].cur === '') ?? e.cells.find((c) => st.cells[c].cur !== st.cells[c].sol) ?? e.cells[0];
+            sel.dir = e.dir;
+            break;
+          }
+          break;
+        }
         if (next === null) break;
         sel.cell = next;
       }
+      flush(); // one word per `type` step (the letters field holds 32 characters a frame)
       done++;
       const first = done === after;
       if (first && check) { flush(); steps.push({ action: 'check' }); apply({ type: 'check', scope: 'word', entry: ei }); }
@@ -54,12 +70,13 @@ export function plan(def, { check = false, reveal = false, after = 1 } = {}) {
         apply({ type: 'reveal', cell: h.cell });
         sel.cell = h.cell;
       }
+      if (st.status !== 'active') break;
+      if (!R.entryComplete(st, cur())) continue;
     }
     if (st.status !== 'active') break;
     flush();
     steps.push({ key: 'Enter' });
-    const n = def.entries.length;
-    const nx = def.entries[(cur() + 1) % n];
+    const nx = def.entries[after_(cur(), 1)];
     sel.cell = nx.cells[0]; sel.dir = nx.dir;
   }
   flush();

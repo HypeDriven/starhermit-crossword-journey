@@ -48,16 +48,23 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 
 // Headed Chrome on the machine's GPU (~/games/tools/gpu-chrome.mjs; GPU_ADAPTER=software: headless SwiftShader).
 const { launchChrome } = await import(join(dir, '..', 'tools', 'gpu-chrome.mjs'));
-const { browser, gpu, close } = await launchChrome(chromium);
+// Software jobs: headless Chrome screenshots a WebGPU canvas as blank, so launch SwiftShader's WebGL 2
+// and hide WebGPU below (the runtime's own fallback path).
+const soft = process.env.GPU_ADAPTER === 'software';
+const { browser, gpu, close } = soft ? await (async () => {
+  const b = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage',
+    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...JSON.parse(process.env.CHROME_EXTRA_ARGS || '[]')] });
+  return { browser: b, gpu: 'software', close: () => b.close() };
+})() : await launchChrome(chromium);
 console.log(`# chrome on ${gpu}`);
 // The GPU path draws black at device pixel ratio 3 (engine bug, reported): phones at 2 there.
-const phoneDpr = gpu === 'software' ? 3 : 2;
+const phoneDpr = gpu === 'software' ? 1 : 2;
 let failed = false;
 const C = await import(join(dir, 'js', 'content.js'));
 const { plan } = await import(join(dir, 'tools', 'plan.mjs'));
 const solve = [];
 for (const s of plan(C.journeyStage(1)).steps) solve.push(s.type ? ['type', s.type] : ['key', s.key]);
-const toPage = [['shot', 'title'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'journey'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 1500], ['shot', 'play']];
+const toPage = [['shot', 'title'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'journey'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 1500], ['shot', 'play']];
 const play = [...toPage, ...solve.slice(0, 2), ['shot', 'typed'], ...solve.slice(2), ['wait', 2500], ['shot', 'results']];
 const views = [
   { name: 'desktop', viewport: { width: 1366, height: 768 }, steps: play },
@@ -71,6 +78,8 @@ const views = [
 ];
 for (const v of views) {
   const ctx = await browser.newContext({ viewport: v.viewport, isMobile: v.isMobile, hasTouch: v.hasTouch, deviceScaleFactor: v.deviceScaleFactor });
+  // Headless software Chrome screenshots a WebGPU canvas as blank: take the runtime's WebGL 2 path there.
+  if (gpu === 'software') await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }));
   const page = await ctx.newPage();
   const problems = [];
   const environment = /^No available adapters\.$|GL Driver Message/;
@@ -85,14 +94,14 @@ for (const v of views) {
     const st = document.documentElement.dataset.starhermit;
     return st === 'running' || st === 'error';
   }, null, { timeout: 90000 }).then(() => true, () => false);
-  await page.waitForTimeout(3000); // a key press during start-up can be lost
+  await page.waitForTimeout(soft ? 25000 : 3000); // a key press during start-up can be lost
   for (const [op, a, b] of v.steps) {
     if (op === 'key') { await page.keyboard.down(a); await page.waitForTimeout(60); await page.keyboard.up(a); await page.waitForTimeout(250); continue; }
     if (op === 'type') { for (const ch of a) { await page.keyboard.press(`Key${ch}`); await page.waitForTimeout(120); } continue; }
     if (op === 'tap') { await page.touchscreen.tap(a, b); await page.waitForTimeout(500); continue; }
     if (op === 'click') { await page.mouse.click(a, b); await page.waitForTimeout(500); continue; }
     if (op === 'wait') { await page.waitForTimeout(a); continue; }
-    if (op === 'shot' && shots) { mkdirSync(shots, { recursive: true }); await page.waitForTimeout(700); await page.screenshot({ path: join(shots, `${v.name}-${a}.png`) }); }
+    if (op === 'shot' && shots) { mkdirSync(shots, { recursive: true }); await page.waitForTimeout(700); await page.screenshot({ path: join(shots, `${v.name}-${a}.png`), timeout: 180000 }); }
     await page.waitForTimeout(800);
   }
   const state = await page.evaluate(() => document.documentElement.dataset.starhermit ?? '');

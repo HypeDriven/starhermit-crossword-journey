@@ -31,7 +31,7 @@ export interface Doc {
   profile: { name: string };
   journey: { unlocked: number; stars: Record<string, number> };
   achievements: Record<string, number>;
-  stats: { wins: number; wordsCompleted: number; dailyDays: string[] };
+  stats: { wins: number; wordsCompleted: number; dailyDays: string[]; firstSolves?: Record<string, number> };
   tutorialDone: boolean;
 }
 

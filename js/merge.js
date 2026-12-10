@@ -3,6 +3,8 @@
 // reloads the remote document and merges it with the local one, keeping the
 // better of each piece of progress; settings and profile stay local.
 
+import { mergeFirstSolves } from './journal-stats.js';
+
 const num = (v) => (Number.isFinite(v) ? v : 0);
 
 export function mergeStoreDoc(local, remote) {
@@ -24,6 +26,7 @@ export function mergeStoreDoc(local, remote) {
     wordsCompleted: Math.max(num(ls.wordsCompleted), num(rs.wordsCompleted)),
     dailyDays: [...new Set([...(ls.dailyDays || []), ...(rs.dailyDays || [])])].sort(),
   };
+  if (ls.firstSolves || rs.firstSolves) out.stats.firstSolves = mergeFirstSolves(ls.firstSolves, rs.firstSolves);
   out.tutorialDone = !!(local.tutorialDone || remote.tutorialDone);
   return out;
 }

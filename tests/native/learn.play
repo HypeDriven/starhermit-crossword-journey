@@ -4,14 +4,9 @@
 until 300 =▶ Play
 frames 20
 click =▶ Play
-until 60 Learn — First Page
-frames 10
-click Learn — First Page
 until 60 Lesson 1 of 6
 frames 20
 type COW
-frames 3
-key Enter 1
 frames 3
 type TRAIL
 frames 3
@@ -24,29 +19,17 @@ frames 5
 click =Reveal
 frames 10
 until 30 Lesson 6 of 6
-key Enter 1
+key ArrowRight 1
+frames 3
+type AT
+frames 3
+type OS
+frames 3
+type OF
 frames 3
 type SA
 frames 3
-key Enter 1
-frames 3
-type COST
-frames 3
-key Enter 1
-frames 3
-type WOF
-frames 3
-key Enter 1
-frames 3
-key Enter 1
-frames 3
-key Enter 1
-frames 3
-key ArrowRight 1
-frames 3
-type A
-frames 3
 until 120 Page complete!
 frames 10
-expect Try the Daily Challenge
+expect Next page: 1
 expect Unranked round

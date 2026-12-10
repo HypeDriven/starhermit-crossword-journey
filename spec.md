@@ -1,15 +1,15 @@
 # Crossword Journey — Game Design Document (running spec)
 
 **Status:** shipped; this document describes the game as it runs today.
-**Pitch:** a travel journal whose pages are small crosswords — solve clue-driven words across five scenic regions, one shared page every UTC day.
-**Genre:** clue puzzle (mini crosswords, 5×5 to 9×9). **Players:** 1; ranked results stay on the device and post to the platform board when signed in. **Session:** 2–5 minutes for a 5×5 page, 10–25 minutes for a 9×9 mastery or challenge page.
-**Platforms:** a StarHermit engine script game (engine 1.55.0, host API 1.55, `engine.minor=55`): played natively by the StarHermit client and in desktop and mobile browsers by the engine's web runtime, portrait and landscape. **Rendering:** the board, clues and HUD are `starhermit:ui` widgets (the accessible truth) over a purely decorative `starhermit:scene` papercraft diorama.
+**Pitch.** Solve clue-driven crosswords in a travel journal across five scenic regions. Three pages share a place each UTC day.
+**Genre.** A solo crossword puzzle with 5×5 to 11×11 grids. Ranked results stay on the device and post to the platform board when signed in.
+**Platforms:** a StarHermit engine script game (engine 1.62.0, host API 1.62, `engine.minor=62`): played natively by the StarHermit client and in desktop and mobile browsers by the engine's web runtime, portrait and landscape. **Rendering:** the board, clues and HUD are `starhermit:ui` widgets (the accessible truth) over a purely decorative `starhermit:scene` papercraft diorama.
 
 ## 1. File map
 
 | Path | Role |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`, `server=score-script.js`, controls and gamepad defaults (§6). |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, capabilities `platform,storage,clipboard`, `server=score-script.js`, controls and gamepad defaults (§6). |
 | `native/main.ts` | Entry module: state machine, round lifecycle, command dispatch (pre-validated), time-limit watchdog and 30 s warning, selection, input (keys, letters field, actions), Learn lessons, achievements, Journey progress, results with the local replay check and the leaderboard post, lifecycle (fixed 60 Hz steps). |
 | `native/screens.ts` | Every screen as immediate-mode `starhermit:ui`: top bar, title, mode select, play (wide / compact / short-landscape layouts), results, Settings, Help, pause dialog, give-up confirm, toasts. |
 | `native/board.ts` | The board: one `region` widget drawn with `starhermit:draw` (tiles, grout, numbers, letters, state colours and ✓ ✗ ◆ marks drawn as shapes, selection, lesson pulse, CVD hatching, paper shading), a `ui.target` per square, tap hit-testing. |
@@ -34,17 +34,23 @@
 
 ## 2. Vision and design pillars
 
-1. **The page is the puzzle.** Every round is one journal page: a small, fully-crossed grid you can hold in your head. Rules in: 5×5–9×9 masks, every letter cell belongs to at least one word, mini-crossword numbering. Rules out: full-size 15×15 grids, themed rebus squares, uncrossed letters.
+1. **The page is the puzzle.** Every round is one crossword. Grids range from 5×5 to 11×11 and use standard mini-crossword numbering.
 2. **Crossings are the mechanic, not the trivia.** Clues are short, original and gettable; the skill is using confirmed letters to unlock neighbours. Rules in: streak bonus per consecutive word, letter points awarded on first correct placement, an interactive lesson devoted to crossings. Rules out: obscure trivia, clue puns that need cultural knowledge.
-3. **Assists are honest tools, never traps.** Check and Reveal are always available (unless a Challenge says otherwise), cost a small, visible number of points, lock what they touch, and can never make the page unfinishable. Rules in: ✓/✗/◆ glyphs on every assisted cell, the score breakdown showing exactly what assists cost. Rules out: assists that consume "lives", assists that make a round silently unranked.
-4. **One shared page a day, provably fair.** Daily, Journey and Challenge content is regenerated from its id; a result counts only if the replayed command log reproduces the claimed total. Rules in: gapless command ids, deterministic seeds, `replay` verification. Rules out: client-trusted totals, mutable daily seeds.
+3. **Assists have visible costs.** Check, letter reveal and word reveal mark affected squares. Undo can restore edited or revealed squares and keeps the points charged for assists.
+4. **Daily puzzles keep stable IDs.** The client verifies its replay before posting. The standalone score service also reconstructs canonical ranked pages from their IDs.
 5. **The diorama decorates, the UI plays.** The 3D scene changes with theme and seed but never carries information; the board, clues and HUD are UI widgets that work with a keyboard, a pad, touch and a screen reader. Rules out: any control that exists only in the canvas.
 
 ## 3. Player experience
 
 **Target player:** casual word-puzzle players who like a daily ritual (mini crossword, word ladders) and want a gentle progression to bigger grids.
 
-**First 60 seconds.** Title screen shows key art, one dominant **Play** button and three cards (Daily Challenge, Journey, Profile). Play opens mode select; the first item is **Learn — First Page**, a 5×5 grid with six banner lessons that each wait for the real action: type any letter into the pulsing square; finish `1 Across` with its clue shown; complete any crossing word; press Check; press Reveal; finish the page. The banner text is the teaching; there is no separate tutorial screen. Returning players tap Daily Challenge on the title screen: the board appears in one action. The Help screen (top bar, always available, also from Pause) lists every control as rule cards with the effective key chips.
+**First 60 seconds.** Title screen shows key art, one dominant **Play** button, **Journal Page**, **Choose a mode** and three cards (Daily Challenge, Journey, Profile). Play goes straight to a puzzle: for a new player **Learn — First Page** (later the next Journey page). Learn is a 5×5 grid with six banner lessons that each wait for the real action: type any letter into the pulsing square; finish `1 Across` with its clue shown; complete any crossing word; press Check; press Reveal; finish the page. The banner text is the teaching; there is no separate tutorial screen. Daily Challenge on the title opens the three pages for the current UTC date and the daily archive. The Help screen (top bar, always available, also from Pause) lists every control as rule cards with the effective key chips.
+
+**On a phone** the current clue sits above the grid between ‹ and › (previous and next clue). Opening **Objective & clues** shows the Across and Down lists first and puts the letter keys away; picking a clue closes the list. The HUD time line shows the par to beat for its star (★ < m:ss) and the time bonus still available (+N), which drains toward par. Opening a page selects its first square.
+
+Typing flows: a finished word moves the cursor to the next unfinished clue, locked squares are stepped over, typing over a filled square moves on square by square, Enter and the arrows follow the clue list order, and a full but wrong grid says so once. Assist buttons show their point cost. After a win the results lead with the next page (Learn leads to Journey page 1).
+
+A completed word flashes gold along its squares with its sound and streak toast. On a phone the two drawer buttons sit side by side above the letter keys.
 
 **Session shape.** Pick a page → the first playable square is selected and its clue shown in the right rail → type, arrows, Enter to hop clues → words strike through as they complete, streak toasts fire → page completes → results with a six-line score breakdown, achievements, (signed in) the platform board's top three, and a **Next** button that already knows where you are going (next Journey page, the Daily after Learn, a fresh Practice grid).
 
@@ -79,7 +85,7 @@ Word completion (`refreshWordCompletions`): an entry whose cells all match the s
 Because limits are only evaluated on commands, `native/main.ts` runs a per-frame watchdog that, when the clock passes the limit, commits a neutral letter command (retyping an existing unlocked letter) so the engine declares `time-limit`.
 
 ### Scoring constants (`SCORE`)
-`LETTER 10`, `WORD_BASE 20`, `WORD_PER_LEN 5`, `STREAK_STEP 15`, `GRID_COMPLETE 150`, `CHECK_COST −15`, `REVEAL_COST −30`, `TIME_BONUS_PER_SEC 2` (cap `400`). `total = letters + words + streak + time + assists + complete`; all integers; `mult` (1, 1.5 or 2) scales letters, words, streak and completion but not assists or time.
+`LETTER 10`, `WORD_BASE 20`, `WORD_PER_LEN 5`, `STREAK_STEP 15`, `GRID_COMPLETE 150`, `CHECK_COST −15`, `REVEAL_COST −30`, `REVEAL_WORD_COST −90`, `TIME_BONUS_PER_SEC 2` (cap `400`). `total = letters + words + streak + time + assists + complete`; all integers; `mult` (1, 1.5 or 2) scales letters, words, streak and completion but not assists or time.
 
 **Worked example — Journey page 1 "First Mooring"** (quay5, 17 letters, par 300 s, mult 1). Grid: CAT / L·R·E / ACORN / M·W·T / PEN with entries 1A CAT, 4A ACORN, 5A PEN, 1D CROWN, 2D TENT, 3D LAMP. A sample solve types 2 letters, checks the word (−15), reveals one letter (−30), then types the remaining 14 letters in 8 s:
 letters 16 × 10 = **160** (the revealed cell earns nothing) · words 35+45+35+45+40+40 = **240** · streak 15·(1+2+3+4+5+6) = **315** · time min(400, 292·2) = **400** · assists **−45** · completion **150** → **total 1220**.
@@ -88,15 +94,17 @@ letters 16 × 10 = **160** (the revealed cell earns nothing) · words 35+45+35+4
 - `compareResults(a, b)`: won before lost, higher total, fewer invalid actions, lower `elapsedMs`, then `sessionId` string order. Used by `server.js insertEntry`.
 - `createStream(seed)` is mulberry32 over an FNV-1a hash (`hashSeed`). Streams are separate: `fill:<seed>:<attempt>` for the grid, `<seed>-deco` for the diorama, none for audio (variant picks use `Math.random`, cosmetic only).
 - `replay(envelope)` (`{schema:1, build:RULES_VERSION, contentV, seed, init:def, commands[]}`) rebuilds the state from `init`, applies every command, errors on any rejection, and returns `finalHash` plus checkpoints every 5 commands. `hashState` is FNV-1a over the canonical JSON. `endRound` replays its own log locally before submitting; a mismatch shows a toast and withholds submission.
-- **Undo:** none. Backspace/Delete clears the selected square (a `clear` command). Content defs carry an `assists.undo` flag that nothing reads.
+- **Undo.** The tray button or Ctrl/Cmd+Z reverses the last edit or reveal and returns focus to its square. Backspace/Delete still clears the selected unlocked square.
 
 ## 5. Modes and progression (`js/content.js`, `native/screens.ts` mode select)
 
 | Mode | Content | Limits / multiplier | Ranked | Notes |
 |---|---|---|---|---|
-| **Learn — First Page** | `learnDef()`: quay5, difficulty 1, seed `learn-quay` (COW, TRAIL, RAT, STAR, COAST, WOLF) | none, ×1 | no | Six lesson steps (`tutorial.steps`) advance only through rules events. Replayable from Settings. Next → Daily. |
+| **Learn — First Page** | `learnDef()`: quay5, difficulty 1, seed `learn-quay` (COW, TRAIL, RAT, STAR, COAST, WOLF) | none, ×1 | no | Six lesson steps (`tutorial.steps`) advance only through rules events. Replayable from Settings. Next → Journey page 1. |
 | **Journey** | `journeyStage(1..40)`: seed `journey-n`, 5 regions × 8 pages, titles authored (`JOURNEY_TITLES`) | ×1; mastery pages (8, 16, 24, 32, 40) ×1.5 with difficulty +1 | no (the def is unranked; results say so) | Page n+1 unlocks on a win; stars: 1 + (no assists) + (under par). Progress in the save (§12). |
-| **Daily Challenge** | `dailyForDate(serverNow)` (the platform clock `serverNow()`, the device clock while the platform is out of reach): id/seed `daily-YYYY-MM-DD`, pattern by weekday (Sun summit9/3, Mon quay5/1, Tue harbor6/1, Wed trail7/2, Thu vale6/2, Fri meadow7/2, Sat vista8/3), theme by date hash | none, ×1 | yes, unless the date is in `DAILY_EXCLUDED` | Same seed everywhere; server regenerates it to validate. |
+| **Daily Challenge** | A 5×5 Mini, 7×7 Middle, and weekday-sized challenge share the place chosen for the UTC date | ×1 | The current weekday challenge is ranked unless excluded | Pick an earlier date from the calendar to play its pages. |
+| **Easy Shelf** | 120 authored 5×5 puzzles across five places | ×1 | no | Everyday clues lead to the next page on the same shelf. |
+| **Journal shelf** | Authored 11×11 pages | ×1 | no | Short words form a connected crossword. |
 | **Practice** | `practiceDef(easy|medium|hard)`: random seed per round; easy quay5/open5 d1, medium harbor6/vale6/trail7 d2, hard meadow7/vista8/summit9 d3 | none, ×1 | no (`practice-casual` board) | Next → another grid of the same difficulty. |
 | **Challenges** | `CHALLENGES`: Speed Ink (trail7, 6:00 limit, ×1.5), No Eraser (harbor6, 3 mistakes, ×1.5), Blind Corners (meadow7, 2 checks, ×1.5), Long Haul (vista8, no limits, ×2), Summit Push (summit9, 25:00 + 8 mistakes, ×2) | as listed | yes (board per challenge id) | Fixed seeds, so every player gets the same grid. |
 
@@ -296,9 +304,13 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+
+Memory limits stay unset, so gpu, mesh, image, heap and instance budgets follow the device and the graphics level in play, held to the level detection recommends. Choosing a higher level in Options changes that level's settings and not those budgets. File textures drop top mip levels to the level's side cap (1,024 at quantum, 2,048 at atomic and molecular, the full image from cellular up). Canvas textures, including the diorama's paper and wood, and overlay canvases stay at the size the game asks for. The diorama stays inside the standing instance cap, so the manifest does not raise `engine.limits.instances` or the gpu, mesh, image or heap ceilings. The page has no walls, rooms or model catalog, so it does not use run meshes, rooms, search lists or model thumbnails.
+
+Engine Options offers Auto and Custom graphics. Auto uses GPU timings when available in WebGPU and adjusts resolution when doing so helps frame delivery. Players can turn off performance sharing and platform graphics recommendations under Online → Share performance data.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -308,4 +320,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+Slow devices get the engine's resolution and quality budget at the lowest graphics levels.

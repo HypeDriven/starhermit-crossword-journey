@@ -4,4 +4,6 @@
 
 Solve clue-based crossword puzzles as you travel through a journal of scenic destinations.
 
+Each UTC day brings a themed mini, a middle page, and a weekday challenge. The archive keeps past pages playable. The Easy Shelf offers 5×5 practice, and the Journal shelf has 11×11 pages.
+
 See [spec.md](spec.md) for the full game specification.

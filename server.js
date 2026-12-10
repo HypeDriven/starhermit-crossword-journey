@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
 import { replay, compareResults, RULES_VERSION } from './js/rules.js';
 import { dailyForDate, journeyStage, challengeDef, CHALLENGES } from './js/content.js';
+import { dailyWeekdayForDate } from './js/easy-pages.js';
 
 const ROOT = new URL('.', import.meta.url).pathname;
 const DATA_DIR = process.env.CROSSWORD_DATA_DIR || join(ROOT, 'data');
@@ -121,6 +122,7 @@ const utcDay = (now) => new Date(now).toISOString().slice(0, 10);
 function boardFor(envelope) {
   const id = envelope.init?.id || '';
   if (/^daily-\d{4}-\d{2}-\d{2}$/.test(id)) return id;
+  if (/^daily-weekday-\d{4}-\d{2}-\d{2}-[a-z]+$/.test(id) && envelope.init?.ranked !== false) return id;
   if (envelope.init?.mode === 'journey') return 'journey';
   if (envelope.init?.mode === 'challenge' && CHALLENGES.some((c) => c.id === id)) return id;
   return 'practice-casual';
@@ -131,6 +133,11 @@ function boardFor(envelope) {
 function expectedDefFor(id) {
   try {
     if (/^daily-\d{4}-\d{2}-\d{2}$/.test(id)) return dailyForDate(new Date(id.slice(6) + 'T00:00:00Z'));
+    const weekday = /^daily-weekday-(\d{4}-\d{2}-\d{2})-[a-z]+$/.exec(id);
+    if (weekday) {
+      const page = dailyWeekdayForDate(weekday[1]);
+      return page.id === id && page.ranked ? page : false;
+    }
     const j = /^journey-(\d+)$/.exec(id);
     if (j) {
       const n = Number(j[1]);

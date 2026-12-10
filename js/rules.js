@@ -5,7 +5,7 @@
 //  - Grid is `rows` x `cols`; each cell is null (void) or holds a solution
 //    letter. Entries are across/down runs with authored clues.
 //  - Legal actions: enter a letter, clear a letter, check a cell/word/grid,
-//    reveal a cell (hint), give up. Selection lives in the UI layer, never
+//    reveal a cell or word, step back through edits, give up. Selection lives in the UI layer, never
 //    in rules state.
 //  - Win: every non-void cell holds its solution letter ("grid-complete").
 //  - Loss: configured time / mistake limits exceeded, or the player gave up.
@@ -26,6 +26,7 @@ export const SCORE = {
   GRID_COMPLETE: 150,
   CHECK_COST: -15,
   REVEAL_COST: -30,
+  REVEAL_WORD_COST: -90,
   TIME_BONUS_PER_SEC: 2,  // under par
   TIME_BONUS_CAP: 400,
 };
@@ -158,6 +159,19 @@ export function canType(state, i) {
   return !!c && !isLocked(c);
 }
 
+export function canUndo(state) {
+  return state?.status === 'active' && (state.editHistory?.length ?? 0) > 0;
+}
+
+function revealWordTargets(state, entry) {
+  if (!Number.isInteger(entry) || !state.entries[entry]) return null;
+  return state.entries[entry].cells.filter(i => canType(state, i) && state.cells[i].cur !== state.cells[i].sol);
+}
+
+export function canRevealWord(state, entry) {
+  return state?.status === 'active' && (revealWordTargets(state, entry)?.length ?? 0) > 0;
+}
+
 export function emptyCells(state) {
   const out = [];
   for (let i = 0; i < state.cells.length; i++) {
@@ -233,6 +247,30 @@ function breakStreak(state) {
   state.streak = 0;
 }
 
+const HISTORY_LIMIT = 256;
+
+function rememberEdit(state, indices) {
+  const history = state.editHistory ??= [];
+  history.push(indices.map(i => {
+    const { cur, flag } = state.cells[i];
+    return { i, cur, flag };
+  }));
+  if (history.length > HISTORY_LIMIT) history.shift();
+}
+
+function revealCells(state, indices, cost) {
+  rememberEdit(state, indices);
+  for (const i of indices) {
+    const cell = state.cells[i];
+    cell.cur = cell.sol;
+    cell.flag = (cell.flag | FLAG.REVEALED) & ~FLAG.WRONG;
+    state.filledCorrect++;
+  }
+  state.revealsUsed++;
+  state.score.assists += cost;
+  breakStreak(state);
+}
+
 function finishIfComplete(state, events) {
   if (state.status !== 'active') return;
   if (state.filledCorrect === state.filledTotal) {
@@ -290,6 +328,7 @@ export function applyCommand(prev, cmd) {
       const cell = state.cells[i];
       if (isLocked(cell)) return fail('locked-cell');
       const wasCorrect = cell.cur !== '' && cell.cur === cell.sol;
+      if (cell.cur !== ch || (cell.flag & FLAG.WRONG)) rememberEdit(state, [i]);
       cell.cur = ch;
       cell.flag &= ~FLAG.WRONG;
       state.typed++;
@@ -313,6 +352,7 @@ export function applyCommand(prev, cmd) {
       const cell = state.cells[i];
       if (isLocked(cell)) return fail('locked-cell');
       if (cell.cur === '') return fail('nothing-to-clear');
+      rememberEdit(state, [i]);
       if (cell.cur === cell.sol) state.filledCorrect--;
       cell.cur = '';
       cell.flag &= ~FLAG.WRONG;
@@ -370,17 +410,36 @@ export function applyCommand(prev, cmd) {
       const cell = state.cells[i];
       if (isLocked(cell)) return fail('locked-cell');
       if (cell.cur === cell.sol && cell.cur !== '') return fail('already-correct');
-      // Reaching here, cur is either empty or wrong (wrong cells were never
-      // counted in filledCorrect), so writing the solution always adds one.
-      cell.cur = cell.sol;
-      cell.flag |= FLAG.REVEALED;
-      cell.flag &= ~FLAG.WRONG;
-      state.filledCorrect++;
-      state.revealsUsed++;
-      state.score.assists += SCORE.REVEAL_COST;
-      breakStreak(state);
+      revealCells(state, [i], SCORE.REVEAL_COST);
       events.push({ type: 'reveal', cell: i, ch: cell.sol });
       refreshWordCompletions(state, events, new Set([i]));
+      finishIfComplete(state, events);
+      break;
+    }
+    case 'revealWord': {
+      const indices = revealWordTargets(state, cmd.entry);
+      if (!indices) return fail('bad-word');
+      if (!indices.length) return fail('already-correct');
+      revealCells(state, indices, SCORE.REVEAL_WORD_COST);
+      events.push({ type: 'reveal-word', entry: cmd.entry, cells: indices });
+      refreshWordCompletions(state, events, new Set(indices));
+      finishIfComplete(state, events);
+      break;
+    }
+    case 'undo': {
+      if (!canUndo(state)) return fail('nothing-to-undo');
+      const edit = state.editHistory.pop();
+      if (!state.editHistory.length) delete state.editHistory;
+      for (const { i, cur, flag } of edit) {
+        const cell = state.cells[i];
+        state.filledCorrect += Number(cur === cell.sol) - Number(cell.cur === cell.sol);
+        cell.cur = cur;
+        // Letter and word rewards stay awarded, and assist fees remain spent.
+        cell.flag = flag | (cell.flag & FLAG.AWARDED);
+      }
+      breakStreak(state);
+      const cells = edit.map(({ i }) => i);
+      events.push({ type: 'undo', cell: cells[0], cells });
       finishIfComplete(state, events);
       break;
     }
@@ -411,8 +470,10 @@ export function deserialize(data) {
 }
 
 export function hashState(state) {
-  // Canonical hash over the full logical state.
-  const s = JSON.stringify(state);
+  // Edit history is reconstructed by the command log and is not part of old checkpoints.
+  const logical = { ...state };
+  delete logical.editHistory;
+  const s = JSON.stringify(logical);
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);

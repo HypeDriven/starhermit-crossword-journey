@@ -236,6 +236,86 @@ test('reveal: already-correct, locked-cell, bad-cell', () => {
   assert.equal(R.applyCommand(s2, { id: 2, type: 'reveal', cell: 0 }).error, 'locked-cell');
 });
 
+test('reveal word: writes only missing or wrong letters and undoes the entry as one edit', () => {
+  const { state } = run(game(DEF_X), [
+    { id: 1, type: 'letter', cell: 0, ch: 'A' },
+    { id: 2, type: 'check', scope: 'cell', cell: 0 },
+    { id: 3, type: 'letter', cell: 1, ch: 'Z' },
+  ]);
+  assert.equal(R.canRevealWord(state, 0), true);
+  assert.equal(R.canRevealWord(state, -1), false);
+  assert.equal(R.applyCommand(state, { id: 4, type: 'revealWord', entry: 4 }).error, 'bad-word');
+  const reveal = R.applyCommand(state, { id: 4, type: 'revealWord', entry: 0 });
+  assert.deepEqual(reveal.events[0], { type: 'reveal-word', entry: 0, cells: [1, 2] });
+  const revealed = reveal.state;
+  assert.deepEqual(revealed.cells.slice(0, 4).map(cell => cell.cur), ['A', 'C', 'E', '']);
+  assert.equal(revealed.cells[0].flag, state.cells[0].flag);
+  assert.ok(R.isLocked(revealed.cells[1]) && R.isLocked(revealed.cells[2]));
+  assert.equal(revealed.filledCorrect, 3);
+  assert.equal(revealed.score.letters, R.SCORE.LETTER);
+  assert.equal(revealed.revealsUsed, 1);
+  assert.equal(revealed.score.assists, R.SCORE.CHECK_COST + R.SCORE.REVEAL_WORD_COST);
+  assert.equal(R.canRevealWord(revealed, 0), false);
+
+  const undo = R.applyCommand(revealed, { id: 5, type: 'undo' });
+  assert.deepEqual(undo.events[0], { type: 'undo', cell: 1, cells: [1, 2] });
+  assert.deepEqual(undo.state.cells, state.cells);
+  assert.equal(undo.state.filledCorrect, state.filledCorrect);
+  assert.equal(undo.state.score.assists, revealed.score.assists);
+  assert.equal(undo.state.revealsUsed, revealed.revealsUsed);
+});
+
+test('undo survives replay and serialization, unlocking the latest confirmed or revealed edit', () => {
+  const commands = [
+    { id: 1, type: 'letter', cell: 0, ch: 'A', at: 100 },
+    { id: 2, type: 'check', scope: 'cell', cell: 0, at: 200 },
+    { id: 3, type: 'reveal', cell: 3, at: 300 },
+    { id: 4, type: 'letter', cell: 4, ch: 'O', at: 400 },
+    { id: 5, type: 'clear', cell: 4, at: 500 },
+    { id: 6, type: 'undo', at: 600 },
+    { id: 7, type: 'undo', at: 700 },
+    { id: 8, type: 'undo', at: 800 },
+    { id: 9, type: 'undo', at: 900 },
+  ];
+  const initial = game();
+  assert.equal(R.canUndo(initial), false);
+  assert.equal(R.applyCommand(initial, { id: 1, type: 'undo' }).error, 'nothing-to-undo');
+  const restored = R.deserialize(R.serialize(run(initial, commands.slice(0, 5)).state));
+  assert.equal(R.canUndo(restored), true);
+  const { state, results } = run(restored, commands.slice(5));
+  assert.deepEqual(results.map(result => result.events[0].cell), [4, 4, 3, 0]);
+  assert.equal(results[0].state.cells[4].cur, 'O');
+  assert.equal(results[2].state.cells[3].cur, '');
+  assert.equal(R.isLocked(results[2].state.cells[3]), false);
+  assert.equal(state.cells[0].cur, '');
+  assert.equal(R.isLocked(state.cells[0]), false);
+  assert.equal(state.cells[0].flag & R.FLAG.AWARDED, R.FLAG.AWARDED);
+  assert.equal(state.filledCorrect, 0);
+  assert.equal(state.score.letters, 2 * R.SCORE.LETTER);
+  assert.equal(state.score.assists, R.SCORE.CHECK_COST + R.SCORE.REVEAL_COST);
+  assert.equal(state.revealsUsed, 1);
+  assert.equal(state.checksUsed, 1);
+  assert.equal(state.elapsedMs, 900);
+  assert.equal(R.canUndo(state), false);
+
+  const replayed = R.replay({ schema: 1, build: R.RULES_VERSION, init: DEF_1x, commands });
+  assert.deepEqual(replayed.final, state);
+  assert.equal(replayed.finalHash, R.hashState(state));
+});
+
+test('undo and re-entry cannot award the same letter, word, or streak points twice', () => {
+  const { state } = run(game(), solveCommands(DEF_1x, [3, 4, 5]));
+  const retried = run(state, [
+    { id: 4, type: 'undo' },
+    { id: 5, type: 'letter', cell: 2, ch: 'E' },
+    { id: 6, type: 'undo' },
+    { id: 7, type: 'letter', cell: 2, ch: 'E' },
+  ]).state;
+  assert.equal(retried.wordsDone, state.wordsDone);
+  assert.deepEqual(retried.score, state.score);
+  assert.equal(retried.streak, 0);
+});
+
 // --- Give up / terminal states -------------------------------------------------
 
 test('giveUp loses with gave-up reason', () => {
@@ -387,6 +467,25 @@ test('replay: same envelope produces identical final hash twice', () => {
   assert.equal(a.finalHash, b.finalHash);
   assert.equal(a.final.status, 'won');
   assert.deepEqual(a.checkpoints, b.checkpoints);
+});
+
+test('edit history preserves the archived checkpoints for a mixed assist replay', () => {
+  const commands = [
+    { id: 1, type: 'letter', cell: 0, ch: 'A', at: 100 },
+    { id: 2, type: 'check', scope: 'cell', cell: 0, at: 200 },
+    { id: 3, type: 'reveal', cell: 1, at: 300 },
+    { id: 4, type: 'letter', cell: 2, ch: 'E', at: 400 },
+    { id: 5, type: 'letter', cell: 3, ch: 'Z', at: 500 },
+    { id: 6, type: 'clear', cell: 3, at: 600 },
+    { id: 7, type: 'letter', cell: 3, ch: 'D', at: 700 },
+    { id: 8, type: 'letter', cell: 4, ch: 'O', at: 800 },
+    { id: 9, type: 'letter', cell: 5, ch: 'G', at: 900 },
+  ];
+  const replay = R.replay({ schema: 1, build: R.RULES_VERSION, init: DEF_1x, commands });
+  assert.equal(replay.ok, true);
+  assert.deepEqual(replay.checkpoints, [
+    { after: 0, hash: 'b91a8cda' }, { after: 5, hash: '41f820d6' }, { after: 9, hash: '7cc5af83' },
+  ]);
 });
 
 test('replay: rejects bad schema, stale build, broken init and bad commands', () => {

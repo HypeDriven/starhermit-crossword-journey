@@ -1,0 +1,8 @@
+# viewport 768x1024
+until 300 =Journal Page
+frames 20
+touch =Journal Page
+until 150 1 Across —
+frames 16
+expect =Pause
+save journal-portrait-open
