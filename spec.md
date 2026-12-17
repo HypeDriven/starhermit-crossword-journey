@@ -3,13 +3,13 @@
 **Status:** shipped; this document describes the game as it runs today.
 **Pitch.** Solve clue-driven crosswords in a travel journal across five scenic regions. Three pages share a place each UTC day.
 **Genre.** A solo crossword puzzle with 5×5 to 11×11 grids. Ranked results stay on the device and post to the platform board when signed in.
-**Platforms:** a StarHermit engine script game (engine 1.62.0, host API 1.62, `engine.minor=62`): played natively by the StarHermit client and in desktop and mobile browsers by the engine's web runtime, portrait and landscape. **Rendering:** the board, clues and HUD are `starhermit:ui` widgets (the accessible truth) over a purely decorative `starhermit:scene` papercraft diorama.
+**Platforms:** a StarHermit engine script game (engine 1.71.0, host API 1.70, `engine.minor=70`): played natively by the StarHermit client and in desktop and mobile browsers by the engine's web runtime, portrait and landscape. **Rendering:** the board, clues and HUD are `starhermit:ui` widgets (the accessible truth) over a purely decorative `starhermit:scene` papercraft diorama.
 
 ## 1. File map
 
 | Path | Role |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, capabilities `platform,storage,clipboard`, `server=score-script.js`, controls and gamepad defaults (§6). |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.entry=native/main.ts`, `engine.version=1.71.0`, `engine.minor=70`, capabilities `platform,storage,clipboard`, `server=score-script.js`, controls and gamepad defaults (§6). |
 | `native/main.ts` | Entry module: state machine, round lifecycle, command dispatch (pre-validated), time-limit watchdog and 30 s warning, selection, input (keys, letters field, actions), Learn lessons, achievements, Journey progress, results with the local replay check and the leaderboard post, lifecycle (fixed 60 Hz steps). |
 | `native/screens.ts` | Every screen as immediate-mode `starhermit:ui`: top bar, title, mode select, play (wide / compact / short-landscape layouts), results, Settings, Help, pause dialog, give-up confirm, toasts. |
 | `native/board.ts` | The board: one `region` widget drawn with `starhermit:draw` (tiles, grout, numbers, letters, state colours and ✓ ✗ ◆ marks drawn as shapes, selection, lesson pulse, CVD hatching, paper shading), a `ui.target` per square, tap hit-testing. |
@@ -304,9 +304,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.62.0
+## Engine 1.71.0
 
-Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.71.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 Memory limits stay unset, so gpu, mesh, image, heap and instance budgets follow the device and the graphics level in play, held to the level detection recommends. Choosing a higher level in Options changes that level's settings and not those budgets. File textures drop top mip levels to the level's side cap (1,024 at quantum, 2,048 at atomic and molecular, the full image from cellular up). Canvas textures, including the diorama's paper and wood, and overlay canvases stay at the size the game asks for. The diorama stays inside the standing instance cap, so the manifest does not raise `engine.limits.instances` or the gpu, mesh, image or heap ceilings. The page has no walls, rooms or model catalog, so it does not use run meshes, rooms, search lists or model thumbnails.
 
