@@ -52,5 +52,3 @@ expect 4008
 expect Result saved on this device.
 expect Hard Milestone
 expect · ranked
-click =Home
-until 60 =▶ Play

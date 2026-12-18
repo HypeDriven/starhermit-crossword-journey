@@ -475,6 +475,7 @@ function build(): void {
   scene.add(g);
   const waterTex = (waterMat as MeshStandardMaterial).normalMap ?? null;
   anim = { water, boats, lanternLight, lampMat, lampBase: lampMat.emissiveIntensity, lightBase: lanternLight.intensity, beacon, flies, ripple: waterTex };
+  applyMotion();
 }
 
 function sceneKey(): string {
@@ -524,6 +525,12 @@ export function update(width: number, height: number, dt: number): void {
   const a = anim;
   if (!a || reducedMotion) return;
   time += Math.min(0.25, dt);
+  applyMotion();
+}
+/** The ambient motion at the current time: also right after a rebuild, so a new scene never shows its rest pose. */
+function applyMotion(): void {
+  const a = anim;
+  if (!a || reducedMotion) return;
   const t = time;
   camera.position.x = Math.sin(t * 0.05) * 0.9;
   camera.lookAt(0, -0.6, 0);

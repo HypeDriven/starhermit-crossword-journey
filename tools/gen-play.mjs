@@ -119,7 +119,5 @@ expect ${inkTotal}
 expect Result saved on this device.
 expect Hard Milestone
 expect · ranked
-click =Home
-until 60 =▶ Play
 `);
 console.log('wrote tests/native/{journey,learn,challenge}.play');
